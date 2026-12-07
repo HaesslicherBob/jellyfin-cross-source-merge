@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.0.14",
+        "changelog": "Three fixes. Clean-up runs once after both passes (films and series) with the combined target list, so a title of the other pass no longer moves to the old folder; the safety limit now also counts orphaned files. The TMDB cache keeps movies and series apart and also stores the language, so a series no longer gets the title of a film with the same id (old entries are looked up once more). Changes you save while a run is going (mappings, ignore list) are no longer overwritten when the run writes its state file. Releases are now built and published automatically when the version on main changes.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.14/cross-source-merge-0.0.14.zip",
+        "checksum": "3f832855e6ff5fecf0285c229ec1fefc",
+        "timestamp": "2026-12-07T23:23:12Z"
+      },
+      {
         "version": "0.0.13",
         "changelog": "Mappings that stick: a manual mapping is found by path, folder name or trailing folder name, so a folder no longer looks mapped to the merge and unmapped to the inventory. New ignore list on the mapping page: tick rows, Ignore selected - the scan skips them, they stop counting as open work, and their target folder leaves the merged tree on the next run, without the age limit and without the cleanup switch (only the ignored folders move, nothing is deleted). Filter 'ignored' shows them again for a second look, Un-ignore rebuilds the tree. The list survives save and load now. Saved names no longer get a second year, four-digit TMDB ids keep the year at the end. New docs/how-it-works.md describes every stage of a run.",
         "targetAbi": "12.4.0.0",
