@@ -101,12 +101,15 @@ public static class Sicherung
         try
         {
             var ziel = Zustand(pfade);
-            if (File.Exists(ziel))
+            Engine.Zustand.UnterSperre(() =>
             {
-                File.Copy(ziel, ziel + ".vor-rueckkehr", overwrite: true);
-            }
+                if (File.Exists(ziel))
+                {
+                    File.Copy(ziel, ziel + ".vor-rueckkehr", overwrite: true);
+                }
 
-            File.Copy(quelle, ziel, overwrite: true);
+                File.Copy(quelle, ziel, overwrite: true);
+            });
             meldung = "Restored: " + Path.GetFileName(quelle);
             return true;
         }

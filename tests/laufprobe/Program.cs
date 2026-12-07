@@ -508,6 +508,67 @@ Pruefe(
     "Fight Club (1999) [tmdbid-550]",
     Scannen.ZielName("550", "Fight Club (2001) DVDRip", tmdb3, new Dictionary<string, (string, string?)>()));
 
+// State file: the mapping page saves while a run is going. The run must not
+// write its old copy over it - only its own changes go onto the file.
+var zmOrdner = Path.Combine(Path.GetTempPath(), "csm-zustand-" + Guid.NewGuid().ToString("N")[..6]);
+var zmDatei = Path.Combine(zmOrdner, "crosssource-zustand.json");
+var zmStart = Zustand.Laden(zmDatei);
+zmStart.Zuordnungen["/q/Alt (2000)"] = new Zuordnung { TmdbId = "1", Herkunft = "manuell" };
+zmStart.Ignoriert = new List<string> { "/q/Weg (1999)" };
+zmStart.Speichern();
+
+var zmLauf = Zustand.Laden(zmDatei);
+var zmSeite = Zustand.Laden(zmDatei);
+zmSeite.Zuordnungen["/q/Neu (2020)"] = new Zuordnung { TmdbId = "2", Herkunft = "manuell" };
+zmSeite.Kategorien["movie|tmdb:2"] = new List<string> { "Doku" };
+zmSeite.Namen["movie|tmdb:2"] = "Gewaehlt (2020)";
+zmSeite.Ignoriert = new List<string> { "/q/Weg (1999)", "/q/Auch weg (2001)" };
+zmSeite.Speichern();
+
+zmLauf.Namen["movie|tmdb:2"] = "Abgeleitet (2020)";
+zmLauf.Namen["movie|tmdb:3"] = "Drei (2003)";
+zmLauf.Merken("movie", "tmdb:3", 42, Medienprofil.Leer, "/q/Drei.mkv");
+zmLauf.Speichern(andereHabenVorrang: true);
+
+var zmNach = Zustand.Laden(zmDatei);
+Pruefe("state: mapping saved during the run survives", "2", zmNach.Zuordnungen.TryGetValue("/q/Neu (2020)", out var zmNeu) ? zmNeu.TmdbId : "-");
+Pruefe("state: older mapping stays", "True", zmNach.Zuordnungen.ContainsKey("/q/Alt (2000)").ToString());
+Pruefe("state: category saved during the run survives", "Doku", string.Join(",", zmNach.Kategorien.GetValueOrDefault("movie|tmdb:2") ?? new List<string>()));
+Pruefe("state: ignore list saved during the run survives", "2", zmNach.Ignoriert.Count.ToString());
+Pruefe("state: the user's name beats the run's", "Gewaehlt (2020)", zmNach.Namen.GetValueOrDefault("movie|tmdb:2") ?? "-");
+Pruefe("state: the run's own name is kept", "Drei (2003)", zmNach.Namen.GetValueOrDefault("movie|tmdb:3") ?? "-");
+Pruefe("state: the run's manifest is kept", "42", zmNach.Manifest.TryGetValue(Zustand.Schluessel("movie", "tmdb:3"), out var zmM) ? zmM.Groesse.ToString() : "-");
+Pruefe("state: the run's object holds the merged state", "True", zmLauf.Zuordnungen.ContainsKey("/q/Neu (2020)").ToString());
+
+// Two clicks on stale copies: a delete and an add both arrive, and the
+// newer click wins where both touched the same entry.
+var zmA = Zustand.Laden(zmDatei);
+var zmB = Zustand.Laden(zmDatei);
+zmA.Zuordnungen.Remove("/q/Alt (2000)");
+zmA.Ignoriert = zmA.Ignoriert.Where(p => p != "/q/Weg (1999)").ToList();
+zmA.Namen["movie|tmdb:3"] = "Erster Klick";
+zmA.Speichern();
+zmB.Zuordnungen["/q/Zwei (2002)"] = new Zuordnung { TmdbId = "4" };
+zmB.Namen["movie|tmdb:3"] = "Zweiter Klick";
+zmB.Speichern();
+var zmAB = Zustand.Laden(zmDatei);
+Pruefe("state: delete from a stale copy arrives", "False", zmAB.Zuordnungen.ContainsKey("/q/Alt (2000)").ToString());
+Pruefe("state: add from a stale copy arrives", "True", zmAB.Zuordnungen.ContainsKey("/q/Zwei (2002)").ToString());
+Pruefe("state: removal from the ignore list arrives", "/q/Auch weg (2001)", string.Join(";", zmAB.Ignoriert));
+Pruefe("state: the newer click wins", "Zweiter Klick", zmAB.Namen.GetValueOrDefault("movie|tmdb:3") ?? "-");
+
+// Many writers at once: none of them may get lost.
+Parallel.For(0, 24, i =>
+{
+    var z = Zustand.Laden(zmDatei);
+    z.Kategorien["movie|parallel:" + i] = new List<string> { "K" + i };
+    z.Speichern();
+});
+var zmParallel = Zustand.Laden(zmDatei);
+Pruefe("state: 24 parallel saves all arrive", "24", zmParallel.Kategorien.Keys.Count(k => k.StartsWith("movie|parallel:", StringComparison.Ordinal)).ToString());
+Pruefe("state: no temp file left behind", "False", File.Exists(zmDatei + ".tmp").ToString());
+Directory.Delete(zmOrdner, recursive: true);
+
 // Cache: written once, read back unchanged - that is what keeps a run free of
 // requests.
 var katalogDatei = Path.Combine(Path.GetTempPath(), "csm-tmdb-" + Guid.NewGuid().ToString("N")[..6] + ".json");

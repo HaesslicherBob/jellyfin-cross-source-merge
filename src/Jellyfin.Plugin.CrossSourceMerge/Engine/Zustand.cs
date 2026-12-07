@@ -90,6 +90,22 @@ public sealed class Zustand
     public string Pfad { get; set; } = string.Empty;
 
     /// <summary>
+    /// One lock for every writer of a state file in this process: the API
+    /// endpoints, the merge run and the restore of a backup.
+    /// </summary>
+    private static readonly object DateiSperre = new();
+
+    /// <summary>
+    /// Copy of the state as it was loaded. Saving only writes what changed
+    /// since then onto the file as it is now, so a change someone else saved
+    /// in between (the mapping page during a long run) is not lost.
+    /// </summary>
+    private Zustand? _basis;
+
+    /// <summary>Sources used at load, to read the file again the same way.</summary>
+    private IReadOnlyList<QuelleKonfig>? _quellen;
+
+    /// <summary>
     /// Renames the keys 'tag|folder' to 'name|folder'. The tag is no longer an
     /// identity: two sources may carry the same tag. A key whose tag belongs to
     /// several sources is copied to every one of them - the category the user
@@ -170,6 +186,31 @@ public sealed class Zustand
     /// <param name="quellen">Sources, to rename state keys from tag to name.</param>
     public static Zustand Laden(string pfad, IReadOnlyList<QuelleKonfig>? quellen = null)
     {
+        Zustand z;
+        lock (DateiSperre)
+        {
+            z = Lesen(pfad, quellen);
+        }
+
+        z._quellen = quellen;
+        z._basis = z.Kopie();
+        return z;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="aktion"/> while no state is written - for code
+    /// that replaces the file as a whole (restoring a backup).
+    /// </summary>
+    public static void UnterSperre(Action aktion)
+    {
+        lock (DateiSperre)
+        {
+            aktion();
+        }
+    }
+
+    private static Zustand Lesen(string pfad, IReadOnlyList<QuelleKonfig>? quellen)
+    {
         var z = new Zustand { Pfad = pfad };
         try
         {
@@ -204,19 +245,141 @@ public sealed class Zustand
         return z;
     }
 
-    /// <summary>Writes the state atomically.</summary>
-    public void Speichern()
+    /// <summary>
+    /// Writes the state atomically. A state that came from <see cref="Laden"/>
+    /// reads the file again first and carries over only its own changes since
+    /// loading; entries it did not touch keep what is on disk now. Afterwards
+    /// this object holds the merged state.
+    /// </summary>
+    /// <param name="andereHabenVorrang">
+    /// When the same entry was changed here and in the file since loading:
+    /// false - this change wins (a click on the mapping page, the newest wish);
+    /// true - the file wins (the merge run, whose own values are only
+    /// derived and must not undo what the user chose meanwhile).
+    /// </param>
+    public void Speichern(bool andereHabenVorrang = false)
     {
-        var ordner = Path.GetDirectoryName(Pfad);
-        if (!string.IsNullOrEmpty(ordner))
+        lock (DateiSperre)
         {
-            Directory.CreateDirectory(ordner);
+            var ziel = this;
+            if (_basis is not null)
+            {
+                ziel = Lesen(Pfad, _quellen);
+                Uebertragen(_basis.Manifest, Manifest, ziel.Manifest, andereHabenVorrang);
+                Uebertragen(_basis.Namen, Namen, ziel.Namen, andereHabenVorrang);
+                Uebertragen(_basis.IgnoriertZiel, IgnoriertZiel, ziel.IgnoriertZiel, andereHabenVorrang);
+                Uebertragen(_basis.Zuordnungen, Zuordnungen, ziel.Zuordnungen, andereHabenVorrang);
+                Uebertragen(_basis.Kategorien, Kategorien, ziel.Kategorien, andereHabenVorrang);
+                Uebertragen(_basis.Aliasse, Aliasse, ziel.Aliasse, andereHabenVorrang);
+                ziel.Ignoriert = MengeUebertragen(_basis.Ignoriert, Ignoriert, ziel.Ignoriert);
+            }
+
+            var ordner = Path.GetDirectoryName(Pfad);
+            if (!string.IsNullOrEmpty(ordner))
+            {
+                Directory.CreateDirectory(ordner);
+            }
+
+            var temp = Pfad + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(ziel, Optionen));
+            File.Move(temp, Pfad, overwrite: true);
+
+            if (!ReferenceEquals(ziel, this))
+            {
+                Manifest = ziel.Manifest;
+                Namen = ziel.Namen;
+                IgnoriertZiel = ziel.IgnoriertZiel;
+                Zuordnungen = ziel.Zuordnungen;
+                Kategorien = ziel.Kategorien;
+                Aliasse = ziel.Aliasse;
+                Ignoriert = ziel.Ignoriert;
+                _basis = Kopie();
+            }
+        }
+    }
+
+    /// <summary>Deep copy through JSON, without path and load data.</summary>
+    private Zustand Kopie()
+    {
+        var kopie = JsonSerializer.Deserialize<Zustand>(JsonSerializer.Serialize(this, Optionen), Optionen) ?? new Zustand();
+        kopie.Manifest = new Dictionary<string, Manifestwert>(kopie.Manifest ?? new(), StringComparer.Ordinal);
+        kopie.Namen = new Dictionary<string, string>(kopie.Namen ?? new(), StringComparer.Ordinal);
+        kopie.IgnoriertZiel = new Dictionary<string, string>(kopie.IgnoriertZiel ?? new(), StringComparer.Ordinal);
+        kopie.Zuordnungen = new Dictionary<string, Zuordnung>(kopie.Zuordnungen ?? new(), StringComparer.Ordinal);
+        kopie.Kategorien = new Dictionary<string, List<string>>(kopie.Kategorien ?? new(), StringComparer.Ordinal);
+        kopie.Aliasse = new Dictionary<string, string>(kopie.Aliasse ?? new(), StringComparer.Ordinal);
+        kopie.Ignoriert ??= new List<string>();
+        return kopie;
+    }
+
+    /// <summary>
+    /// Three-way merge of one map: what changed from <paramref name="basis"/>
+    /// to <paramref name="mein"/> is applied to <paramref name="platte"/>.
+    /// </summary>
+    private static void Uebertragen<T>(
+        Dictionary<string, T> basis,
+        Dictionary<string, T> mein,
+        Dictionary<string, T> platte,
+        bool andereHabenVorrang)
+    {
+        bool AndersAufPlatte(string k)
+        {
+            var inBasis = basis.TryGetValue(k, out var b);
+            var aufPlatte = platte.TryGetValue(k, out var p);
+            return inBasis != aufPlatte || (inBasis && !Gleich(b, p));
         }
 
-        var temp = Pfad + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(this, Optionen));
-        File.Move(temp, Pfad, overwrite: true);
+        foreach (var (k, wert) in mein)
+        {
+            if (basis.TryGetValue(k, out var alt) && Gleich(alt, wert))
+            {
+                continue;
+            }
+
+            if (andereHabenVorrang && AndersAufPlatte(k))
+            {
+                continue;
+            }
+
+            platte[k] = wert;
+        }
+
+        foreach (var k in basis.Keys)
+        {
+            if (mein.ContainsKey(k) || (andereHabenVorrang && AndersAufPlatte(k)))
+            {
+                continue;
+            }
+
+            platte.Remove(k);
+        }
     }
+
+    /// <summary>Three-way merge of the ignore list, kept as a set.</summary>
+    private static List<string> MengeUebertragen(List<string> basis, List<string> mein, List<string> platte)
+    {
+        var vorher = new HashSet<string>(basis, StringComparer.OrdinalIgnoreCase);
+        var jetzt = new HashSet<string>(mein, StringComparer.OrdinalIgnoreCase);
+        var ergebnis = platte
+            .Where(p => jetzt.Contains(p) || !vorher.Contains(p))
+            .ToList();
+        var schon = new HashSet<string>(ergebnis, StringComparer.OrdinalIgnoreCase);
+        foreach (var p in mein)
+        {
+            if (!vorher.Contains(p) && schon.Add(p))
+            {
+                ergebnis.Add(p);
+            }
+        }
+
+        return ergebnis.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static bool Gleich<T>(T a, T b)
+        => string.Equals(
+            JsonSerializer.Serialize(a, Optionen),
+            JsonSerializer.Serialize(b, Optionen),
+            StringComparison.Ordinal);
 
     /// <summary>Remembers size and stream data of a source file.</summary>
     public void Merken(string art, string schluessel, long groesse, Medienprofil profil, string quelle)
