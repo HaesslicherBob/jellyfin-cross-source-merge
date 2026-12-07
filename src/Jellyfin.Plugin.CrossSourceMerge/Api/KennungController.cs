@@ -105,7 +105,8 @@ public class KennungController : ControllerBase
     [HttpGet("Zuordnungen")]
     public ActionResult<object> Liste()
     {
-        var zustand = Zustand.Laden(Zustandsdatei);
+        var cfg = Config;
+        var zustand = Zustand.Laden(Zustandsdatei, cfg.Quellen);
         var liste = zustand.Zuordnungen
             .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
             .Select(kv => new
@@ -171,7 +172,7 @@ public class KennungController : ControllerBase
                   + ":" + treffer.Kennung!.Trim()
                 : null);
 
-        var zustand = Zustand.Laden(Zustandsdatei);
+        var zustand = Zustand.Laden(Zustandsdatei, cfg.Quellen);
         var ordner = anfrage.Ordner.Trim();
         zustand.Zuordnungen[ordner] = new Zuordnung
         {
@@ -251,7 +252,7 @@ public class KennungController : ControllerBase
             return BadRequest(new { hinweis = "This category is not configured" });
         }
 
-        var zustand = Zustand.Laden(Zustandsdatei);
+        var zustand = Zustand.Laden(Zustandsdatei, cfg.Quellen);
         var ordner = anfrage.Ordner.Trim();
         var art = anfrage.Serie ? "series" : "movie";
         var ordnerSchluessel = (anfrage.Quelle ?? string.Empty) + "|" + ordner;
@@ -293,7 +294,8 @@ public class KennungController : ControllerBase
             return BadRequest(new { hinweis = "Source folder missing" });
         }
 
-        var zustand = Zustand.Laden(Zustandsdatei);
+        var cfg = Config;
+        var zustand = Zustand.Laden(Zustandsdatei, cfg.Quellen);
         var weg = zustand.Zuordnungen.Remove(ordner.Trim());
         if (weg)
         {

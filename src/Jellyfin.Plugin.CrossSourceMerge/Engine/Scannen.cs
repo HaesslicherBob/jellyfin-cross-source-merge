@@ -20,7 +20,8 @@ public static class Scannen
         TmdbIndex index,
         IReadOnlyDictionary<string, (string Titel, string? Jahr)> zusatz,
         ILogger log,
-        IReadOnlyDictionary<string, Zuordnung>? zuordnungen = null)
+        IReadOnlyDictionary<string, Zuordnung>? zuordnungen = null,
+        IReadOnlySet<string>? ignoriert = null)
     {
         var gruppen = new Dictionary<string, Gruppe>(StringComparer.Ordinal);
         var notnagel = new List<(string Name, string Pfad, Quelle Q, string Datei)>();
@@ -47,6 +48,12 @@ public static class Scannen
             foreach (var ordner in eintraege.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
                 var name = Path.GetFileName(ordner);
+                if (ignoriert is not null && ignoriert.Contains(ordner))
+                {
+                    log.LogInformation("Ignore list: {Pfad} skipped", ordner);
+                    continue;
+                }
+
                 if (name.StartsWith('.'))
                 {
                     continue;
@@ -137,10 +144,10 @@ public static class Scannen
                     g.AnzeigeRang = q.Rang;
                 }
 
-                if (!g.Beitraege.TryGetValue(q.Kennung, out var beitrag))
+                if (!g.Beitraege.TryGetValue(q.Name, out var beitrag))
                 {
                     beitrag = new Quellenbeitrag { Wurzel = q.Pfad, Ordner = ordner, Datei = beste };
-                    g.Beitraege[q.Kennung] = beitrag;
+                    g.Beitraege[q.Name] = beitrag;
                 }
                 // The same movie several times in the same source: take every
                 // further file along, otherwise a medium is lost. The order is
@@ -173,7 +180,7 @@ public static class Scannen
                 TmdbId = tid,
                 Anzeigename = ZielName(tid, Textregeln.DisplayName(name, pfad), index, zusatz),
                 AnzeigeRang = q.Rang,
-                NotnagelKennung = q.Kennung,
+                NotnagelQuelle = q.Name,
                 Notnagel = new Quellenbeitrag { Wurzel = q.Pfad, Ordner = pfad, Datei = datei }
             };
         }
@@ -189,7 +196,8 @@ public static class Scannen
         TmdbIndex index,
         IReadOnlyDictionary<string, (string Titel, string? Jahr)> zusatz,
         ILogger log,
-        IReadOnlyDictionary<string, Zuordnung>? zuordnungen = null)
+        IReadOnlyDictionary<string, Zuordnung>? zuordnungen = null,
+        IReadOnlySet<string>? ignoriert = null)
     {
         var gruppen = new Dictionary<string, Gruppe>(StringComparer.Ordinal);
         var notnagelSerien = new List<(string Schluessel, string Kennung, Quellenbeitrag Beitrag)>();
@@ -216,6 +224,12 @@ public static class Scannen
             foreach (var ordner in eintraege.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
                 var name = Path.GetFileName(ordner);
+                if (ignoriert is not null && ignoriert.Contains(ordner))
+                {
+                    log.LogInformation("Ignore list: {Pfad} skipped", ordner);
+                    continue;
+                }
+
                 if (name.StartsWith('.') || string.Equals(name, "_sicherung", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
@@ -295,15 +309,15 @@ public static class Scannen
 
                 if (folgen.Count > 0)
                 {
-                    g.Beitraege[q.Kennung] = new Quellenbeitrag { Wurzel = q.Pfad, Ordner = ordner, Folgen = folgen };
+                    g.Beitraege[q.Name] = new Quellenbeitrag { Wurzel = q.Pfad, Ordner = ordner, Folgen = folgen };
                 }
-                else if (verweise.Count > 0 && !g.Beitraege.ContainsKey(q.Kennung))
+                else if (verweise.Count > 0 && !g.Beitraege.ContainsKey(q.Name))
                 {
                     // Only noted for now: the reference counts only when the
                     // series exists as a real file in no source. Otherwise the
                     // NAS store would hang every episode a second time into the
                     // target tree.
-                    notnagelSerien.Add((schluessel, q.Kennung, new Quellenbeitrag
+                    notnagelSerien.Add((schluessel, q.Name, new Quellenbeitrag
                     {
                         Wurzel = q.Pfad,
                         Ordner = ordner,
@@ -314,11 +328,11 @@ public static class Scannen
         }
 
         // Pull in references: only for series that would otherwise not appear.
-        foreach (var (schluessel, kennung, beitrag) in notnagelSerien)
+        foreach (var (schluessel, quelle, beitrag) in notnagelSerien)
         {
             if (gruppen.TryGetValue(schluessel, out var g) && g.Beitraege.Count == 0)
             {
-                g.Beitraege[kennung] = beitrag;
+                g.Beitraege[quelle] = beitrag;
             }
         }
 
@@ -349,7 +363,7 @@ public static class Scannen
     {
         if (string.IsNullOrWhiteSpace(tmdbId))
         {
-            return ersatz;
+            return Textregeln.OhneNullkennung(ersatz);
         }
 
         // Foreign tag (tvdb:407966): no TMDB lookup possible, title and year
@@ -401,15 +415,24 @@ public static class Scannen
             return $"{titel} [tmdbid-{tmdbId}]";
         }
 
+        // The stored title may already carry the year in brackets ('Affection
+        // (2026) NEU'): appending it again doubled the year on every run. So
+        // it is not repeated - except in the year trap, where it has to stand
+        // last for Jellyfin's parser: there it is moved to the end instead.
+        var hatJahr = Textregeln.HatJahr(titel, info.Value.Jahr);
+
         // If the tag stands at the end and is four digits (1930), Jellyfin
         // reads it as a year. Then it goes before the year - the last
         // year-capable word in the name is the right one that way.
         if (Textregeln.JahresFalle(tmdbId))
         {
-            return $"{titel} [tmdbid-{tmdbId}] ({info.Value.Jahr})";
+            var ohneJahr = hatJahr ? Textregeln.JahrHeraus(titel, info.Value.Jahr) : titel;
+            return $"{ohneJahr} [tmdbid-{tmdbId}] ({info.Value.Jahr})";
         }
 
-        return $"{titel} ({info.Value.Jahr}) [tmdbid-{tmdbId}]";
+        return hatJahr
+            ? $"{titel} [tmdbid-{tmdbId}]"
+            : $"{titel} ({info.Value.Jahr}) [tmdbid-{tmdbId}]";
     }
 
     /// <summary>"...-trailer", "...-sample": Jellyfin does not count these as a version.</summary>
@@ -513,32 +536,8 @@ public static class Scannen
             return null;
         }
 
-        if (zuordnungen.TryGetValue(ordner, out var direkt) && Textregeln.Kennung(direkt) is { } direktTag)
-        {
-            return direktTag;
-        }
-
-        // The inventory mixes full paths and bare folder names - both must
-        // match, otherwise a manual mapping has no effect.
-        var name = Path.GetFileName(ordner.TrimEnd('/', '\\'));
-        if (string.IsNullOrEmpty(name))
-        {
-            return null;
-        }
-
-        foreach (var (schluessel, eintrag) in zuordnungen)
-        {
-            if (Textregeln.Kennung(eintrag) is not { } eintragTag)
-            {
-                continue;
-            }
-
-            if (string.Equals(Path.GetFileName(schluessel.TrimEnd('/', '\\')), name, StringComparison.OrdinalIgnoreCase))
-            {
-                return eintragTag;
-            }
-        }
-
-        return null;
+        // The inventory mixes full paths and bare folder names - Zustand.Hand
+        // tries both, so a manual mapping always has an effect.
+        return Textregeln.Kennung(Zustand.Hand(zuordnungen, ordner));
     }
 }

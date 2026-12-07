@@ -48,7 +48,7 @@ public sealed class MergeLauf
         await Sperre.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var zustand = Zustand.Laden(Zustandsdatei);
+            var zustand = Zustand.Laden(Zustandsdatei, cfg.Quellen);
             var index = AusBibliothek(cfg);
             var zusatz = ZusatzAusZuordnungen(zustand);
             var ffmpeg = Schatten.Ffmpeg(null);
@@ -81,11 +81,27 @@ public sealed class MergeLauf
                     continue;
                 }
 
+                // The ignore list is kept by full source path: the same title
+                // may be wanted from one source and not from another.
+                var ignoriert = new HashSet<string>(zustand.Ignoriert, StringComparer.OrdinalIgnoreCase);
+                // Target folders of ignored entries: they may leave at once.
+                var sofort = new HashSet<string>(
+                    zustand.Ignoriert
+                        .Where(p => zustand.IgnoriertZiel.ContainsKey(p))
+                        .Select(p => zustand.IgnoriertZiel[p])
+                        .Where(z => !string.IsNullOrWhiteSpace(z)),
+                    StringComparer.OrdinalIgnoreCase);
                 var gruppen = istSerie
-                    ? Scannen.Serien(quellen, index, zusatz, _log, zustand.Zuordnungen)
-                    : Scannen.Filme(quellen, index, zusatz, _log, zustand.Zuordnungen);
+                    ? Scannen.Serien(quellen, index, zusatz, _log, zustand.Zuordnungen, ignoriert)
+                    : Scannen.Filme(quellen, index, zusatz, _log, zustand.Zuordnungen, ignoriert);
 
                 await ErgaenzenAsync(gruppen, index, cfg, istSerie, ct).ConfigureAwait(false);
+
+                // The name of a target folder comes from TMDB, not from the
+                // source: providers write 'DE NEU', wrong years and release
+                // tags into the folder name, and the same work is called
+                // differently in every source.
+                await KanonischAsync(gruppen, index, cfg, istSerie, zusatz, ct).ConfigureAwait(false);
 
                 var merkArt = istSerie ? "series" : "movie";
                 foreach (var g in gruppen.Values)
@@ -201,7 +217,24 @@ public sealed class MergeLauf
 
                         if (cfg.Aufraeumen && tot.Count == 0)
                         {
-                            Aufraeumen.Altes(kat.Zielpfad, sollOrdner, sollDateien, cfg.NurPlanen, _log, cfg.AufraeumenTage);
+                            Aufraeumen.Altes(kat.Zielpfad, sollOrdner, sollDateien, cfg.NurPlanen, _log, cfg.AufraeumenTage, sofort);
+                        }
+                        else if (sofort.Count > 0)
+                        {
+                            // Automatic clean-up is off (or a source is missing) -
+                            // but what the user put on the ignore list himself
+                            // still leaves the tree. Only those folders move, so
+                            // an incomplete plan cannot hurt here.
+                            var hinaus = Aufraeumen.Altes(
+                                kat.Zielpfad, sollOrdner, sollDateien, cfg.NurPlanen, _log,
+                                cfg.AufraeumenTage, sofort, nurSofort: true);
+                            if (hinaus > 0)
+                            {
+                                _log.LogInformation(
+                                    "Cross-Source Merge: {Anzahl} ignored folder(s) left {Ziel}",
+                                    hinaus,
+                                    kat.Zielpfad);
+                            }
                         }
                         else if (cfg.Aufraeumen)
                         {
@@ -427,8 +460,8 @@ public sealed class MergeLauf
                 continue;
             }
 
-            var (dauer, breite, hoehe) = MediaInfo.Erheben(eintrag.Quelle, ffprobe);
-            zustand.Merken(art, eintrag.WerkKennung, groesse, breite, hoehe, dauer, eintrag.Quelle);
+            var profil = MediaInfo.Profil(eintrag.Quelle, ffprobe);
+            zustand.Merken(art, eintrag.WerkKennung, groesse, profil, eintrag.Quelle);
         }
     }
 
@@ -457,9 +490,11 @@ public sealed class MergeLauf
                 continue;
             }
 
+            var tag = string.IsNullOrWhiteSpace(q.Kennung) ? Path.GetFileName(pfad.TrimEnd('/')) : q.Kennung.Trim();
             liste.Add(new Quelle
             {
-                Kennung = string.IsNullOrWhiteSpace(q.Kennung) ? Path.GetFileName(pfad.TrimEnd('/')) : q.Kennung,
+                Name = string.IsNullOrWhiteSpace(q.Name) ? tag : q.Name.Trim(),
+                Kennung = tag,
                 Art = q.Art,
                 Rang = q.Rang,
                 Pfad = pfad,
@@ -467,33 +502,18 @@ public sealed class MergeLauf
             });
         }
 
-        return liste.OrderBy(q => q.Rang).ThenBy(q => q.Kennung, StringComparer.Ordinal).ToList();
+        return liste.OrderBy(q => q.Rang).ThenBy(q => q.Name, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>
-    /// Title and year from memory: first the once chosen name,
-    /// then the manual mapping. That way a folder keeps the name it has.
+    /// Title and year from the manual mapping. The remembered name
+    /// (<see cref="Zustand.Namen"/>) is deliberately not used any more: it was
+    /// the first name ever seen, usually the source's, and it pinned the
+    /// target folder to it. TMDB decides the title now.
     /// </summary>
     private static Dictionary<string, (string, string?)> ZusatzAusZuordnungen(Zustand zustand)
     {
         var zusatz = new Dictionary<string, (string, string?)>(StringComparer.Ordinal);
-
-        foreach (var (schluessel, name) in zustand.Namen)
-        {
-            var trenner = schluessel.IndexOf('|');
-            if (trenner < 0 || string.IsNullOrWhiteSpace(name))
-            {
-                continue;
-            }
-
-            var id = schluessel[(trenner + 1)..];
-            if (id.StartsWith("tmdb:", StringComparison.Ordinal))
-            {
-                id = id[5..];
-            }
-
-            zusatz[id] = (name, Textregeln.DisplayYear(name));
-        }
 
         foreach (var z in zustand.Zuordnungen.Values)
         {
@@ -526,8 +546,13 @@ public sealed class MergeLauf
 
             foreach (var item in _bibliothek.GetItemList(abfrage))
             {
-                if (!item.ProviderIds.TryGetValue("Tmdb", out var tid) || string.IsNullOrWhiteSpace(tid))
+                if (!item.ProviderIds.TryGetValue("Tmdb", out var tid)
+                    || string.IsNullOrWhiteSpace(tid)
+                    || tid.Trim('0').Length == 0)
                 {
+                    // '0' is the source's placeholder for 'unknown' - a library
+                    // entry with it must not hand a work the id 0, or the
+                    // folder name 'Titel (Jahr) [tmdbid-0]' is copied on and on.
                     continue;
                 }
 
@@ -542,6 +567,73 @@ public sealed class MergeLauf
         var index = TmdbIndex.AusBestand(bestand);
         _log.LogInformation("Title index: {Anzahl} ids from the library", index.Anzahl);
         return index;
+    }
+
+    /// <summary>
+    /// Title and year from TMDB itself for every work that has an id. The
+    /// library index is only a stand-in: its titles came from file names
+    /// once. Without a key nothing is fetched and the previous behaviour
+    /// stays.
+    /// </summary>
+    private async Task KanonischAsync(
+        Dictionary<string, Gruppe> gruppen,
+        TmdbIndex index,
+        PluginConfiguration cfg,
+        bool istSerie,
+        IReadOnlyDictionary<string, (string Titel, string? Jahr)> zusatz,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(cfg.TmdbSchluessel))
+        {
+            _log.LogInformation("TMDB: no key stored, names stay from the library");
+            return;
+        }
+
+        var ids = gruppen.Values
+            .Where(g => !string.IsNullOrWhiteSpace(g.TmdbId) && !Textregeln.IstFremd(g.TmdbId))
+            .Select(g => (Id: g.TmdbId!, Serie: istSerie))
+            .ToList();
+
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        var katalog = TmdbKatalog.Laden(
+            Path.Combine(_pfade.PluginConfigurationsPath, "crosssource-tmdb.json"),
+            new HttpClient { Timeout = TimeSpan.FromSeconds(20) },
+            cfg.TmdbSchluessel.Trim(),
+            Sprache.Wert(cfg.TmdbSprache),
+            _log);
+
+        await katalog.AuffuellenAsync(ids, ct).ConfigureAwait(false);
+        katalog.Speichern();
+
+        var umbenannt = 0;
+        foreach (var g in gruppen.Values)
+        {
+            if (string.IsNullOrWhiteSpace(g.TmdbId) || Textregeln.IstFremd(g.TmdbId))
+            {
+                continue;
+            }
+
+            if (katalog.Info(g.TmdbId) is not { } info)
+            {
+                continue;
+            }
+
+            var jahr = int.TryParse(info.Jahr, NumberStyles.None, CultureInfo.InvariantCulture, out var j) ? j : (int?)null;
+            index.Merken(g.TmdbId, info.Titel, jahr);
+
+            var neu = Scannen.ZielName(g.TmdbId, g.Anzeigename, index, zusatz);
+            if (!string.Equals(neu, g.Anzeigename, StringComparison.Ordinal))
+            {
+                g.Anzeigename = neu;
+                umbenannt++;
+            }
+        }
+
+        _log.LogInformation("TMDB: {Bekannt} ids with title, {Umbenannt} target names from TMDB", katalog.Anzahl, umbenannt);
     }
 
     /// <summary>
@@ -565,7 +657,7 @@ public sealed class MergeLauf
         foreach (var g in offen)
         {
             var jahr = Textregeln.DisplayYear(g.Anzeigename);
-            var treffer = await suche.FindeAsync(g.Anzeigename, jahr, istSerie, ct).ConfigureAwait(false);
+            var treffer = await suche.FindeAsync(Textregeln.Suchtitel(g.Anzeigename), jahr, istSerie, ct).ConfigureAwait(false);
             if (treffer is null)
             {
                 continue;

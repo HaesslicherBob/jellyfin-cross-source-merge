@@ -16,7 +16,9 @@ public static class Aufraeumen
         IReadOnlySet<string> sollDateien,
         bool nurPlanen,
         ILogger log,
-        int mindestAlterTage = 0)
+        int mindestAlterTage = 0,
+        IReadOnlySet<string>? sofort = null,
+        bool nurSofort = false)
     {
         if (!Directory.Exists(wurzel))
         {
@@ -34,7 +36,14 @@ public static class Aufraeumen
                 : DateTime.MinValue;
             ordner = Directory.GetDirectories(wurzel)
                 .Where(p => !sollOrdner.Contains(Path.GetFileName(p)))
-                .Where(p => grenzeOrdner == DateTime.MinValue || Directory.GetLastWriteTimeUtc(p) < grenzeOrdner)
+                // In 'nurSofort' mode only what the user ignored himself may
+                // move - the automatic clean-up stays switched off.
+                .Where(p => !nurSofort || (sofort is not null && sofort.Contains(Path.GetFileName(p))))
+                // Explicitly ignored entries go right away - the user said he
+                // does not want them. Everything else waits for the age limit.
+                .Where(p => (sofort is not null && sofort.Contains(Path.GetFileName(p)))
+                    || grenzeOrdner == DateTime.MinValue
+                    || Directory.GetLastWriteTimeUtc(p) < grenzeOrdner)
                 .OrderBy(p => p, StringComparer.Ordinal)
                 .ToList();
         }
@@ -75,6 +84,12 @@ public static class Aufraeumen
                     log.LogInformation("Orphans: {Anzahl} folders moved to {Backup}", verschoben, backup);
                 }
             }
+        }
+
+        if (nurSofort)
+        {
+            // Ignored folders only; loose files stay untouched.
+            return verschoben;
         }
 
         // Files in target folders that are not in the plan.

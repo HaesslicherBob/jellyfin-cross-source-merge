@@ -1,43 +1,64 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.CrossSourceMerge.Engine;
 
 /// <summary>
-/// Relocation of the source list: a legacy row carries two folders (movies and
-/// series). A regular row is a single folder - that way rank and source tag can
-/// be set per folder; the rank sorts the sources but does not appear in any
-/// file name.
+/// Relocation of the source list. A row is one folder and carries three
+/// separate things: the unique <see cref="QuelleKonfig.Name"/> - the identity
+/// for mapping, state and colour - the <see cref="QuelleKonfig.Kennung"/> as the
+/// tag of the file name, and the <see cref="QuelleKonfig.Rang"/> as the
+/// priority that orders the sources and stands in the file name in front of the
+/// tag ("5 NAS").
 /// </summary>
+/// <remarks>
+/// Works on plain lists, not on the plugin configuration: the rules are the
+/// same for every caller and the tests can run them without Jellyfin.
+/// </remarks>
 public static class Umzug
 {
+    /// <summary>Separates an old tag that still carried the priority: "3 NAS".</summary>
+    private static readonly Regex AlteKennung = new(@"^(\d{1,3})\s+(\S.*)$", RegexOptions.Compiled);
+
     /// <summary>
-    /// Are legacy rows (two folders in one row) still in the configuration?
+    /// Are legacy rows (two folders in one row) still in the list?
     /// </summary>
-    public static bool Noetig(Jellyfin.Plugin.CrossSourceMerge.PluginConfiguration cfg)
-        => cfg.Quellen.Any(q => string.IsNullOrWhiteSpace(q.Pfad)
+    public static bool Noetig(IEnumerable<QuelleKonfig> quellen)
+        => quellen.Any(q => string.IsNullOrWhiteSpace(q.Pfad)
             && (!string.IsNullOrWhiteSpace(q.FilmePfad) || !string.IsNullOrWhiteSpace(q.SerienPfad)));
 
     /// <summary>
-    /// Splits legacy rows: one folder per row, every source tag and every rank
-    /// only once. The movie folders keep tag and rank; the series folders get
-    /// "&lt;tag&gt; Serien" and ranks above the highest so far, so that the old
-    /// order is preserved.
+    /// Brings the source list up to date: splits legacy rows, separates an old
+    /// tag that still carried the priority, fills missing names and makes the
+    /// priority unique per media kind.
     /// </summary>
     /// <returns>true when something was changed.</returns>
-    public static bool Anwenden(Jellyfin.Plugin.CrossSourceMerge.PluginConfiguration cfg)
+    public static bool Anwenden(IList<QuelleKonfig> quellen, IReadOnlyList<KategorieKonfig> kategorien)
     {
-        if (!Noetig(cfg))
+        var geaendert = false;
+
+        if (Noetig(quellen))
         {
-            RaengeEindeutig(cfg);
-            return false;
+            geaendert |= LegacyAufteilen(quellen, kategorien);
         }
 
-        var filmStandard = Kategorien.Standard(cfg.Kategorien, false)?.Name ?? string.Empty;
-        var serieStandard = Kategorien.Standard(cfg.Kategorien, true)?.Name ?? string.Empty;
-        var hoechster = cfg.Quellen.Count == 0 ? 0 : cfg.Quellen.Max(q => q.Rang);
+        geaendert |= TagUndPrioTrennen(quellen);
+        geaendert |= NamenSetzen(quellen, kategorien);
+        RaengeEindeutig(quellen, kategorien);
+        return geaendert;
+    }
+
+    /// <summary>
+    /// Splits legacy rows: one folder per row. Tag and priority stay, so the
+    /// file names of an existing tree do not change ("3 NAS" stays "3 NAS").
+    /// </summary>
+    private static bool LegacyAufteilen(IList<QuelleKonfig> quellen, IReadOnlyList<KategorieKonfig> kategorien)
+    {
+        var filmStandard = Kategorien.Standard(kategorien, false)?.Name ?? string.Empty;
+        var serieStandard = Kategorien.Standard(kategorien, true)?.Name ?? string.Empty;
         var neu = new List<QuelleKonfig>();
 
-        foreach (var q in cfg.Quellen)
+        foreach (var q in quellen)
         {
             if (!string.IsNullOrWhiteSpace(q.Pfad))
             {
@@ -48,7 +69,6 @@ public static class Umzug
             var kennung = string.IsNullOrWhiteSpace(q.Kennung) ? "Quelle" : q.Kennung.Trim();
             var filme = q.FilmePfad?.Trim() ?? string.Empty;
             var serien = q.SerienPfad?.Trim() ?? string.Empty;
-            var gleich = filme.Length > 0 && string.Equals(filme, serien, StringComparison.Ordinal);
 
             if (filme.Length > 0)
             {
@@ -65,59 +85,137 @@ public static class Umzug
 
             if (serien.Length > 0)
             {
-                var rang = q.Rang;
-                if (!gleich)
-                {
-                    // Own rank: each rank may only be assigned once.
-                    hoechster++;
-                    rang = hoechster;
-                }
-
-                // Uniqueness counts per media kind: the series row may carry
-                // the same tag as the movie row, then both trees show "3 NAS".
-                // Only when the kinds cannot be told apart (no default
-                // category) does it need the suffix - otherwise the entries
-                // collide.
-                var zusatz = filmStandard.Length > 0 && serieStandard.Length > 0 ? string.Empty : " Serien";
+                // Same tag and same priority: the trees are separate, and that
+                // is exactly what the old tree already shows.
                 neu.Add(new QuelleKonfig
                 {
-                    Kennung = gleich ? kennung : kennung + zusatz,
+                    Kennung = kennung,
                     Art = q.Art,
-                    Rang = rang,
+                    Rang = q.Rang,
                     Pfad = serien,
                     Schatten = q.Schatten,
                     StandardKategorie = serieStandard
                 });
             }
-
-            // Clear the old fields so that the relocation does not apply again.
-            q.FilmePfad = string.Empty;
-            q.SerienPfad = string.Empty;
         }
 
-        cfg.Quellen = neu;
-        RaengeEindeutig(cfg);
+        quellen.Clear();
+        foreach (var q in neu)
+        {
+            quellen.Add(q);
+        }
+
         return true;
     }
 
     /// <summary>
-    /// Ensures that no rank is assigned twice: the second bearer of a rank
-    /// moves behind the highest one. Source tags stay untouched.
+    /// An old tag carried the priority in its text ("3 NAS") - the file name was
+    /// already built from it. Splitting it keeps every existing file name.
     /// </summary>
-    public static void RaengeEindeutig(Jellyfin.Plugin.CrossSourceMerge.PluginConfiguration cfg)
+    private static bool TagUndPrioTrennen(IEnumerable<QuelleKonfig> quellen)
     {
-        var vergeben = new HashSet<int>();
-        var hoechster = cfg.Quellen.Count == 0 ? 0 : cfg.Quellen.Max(q => q.Rang);
-        foreach (var q in cfg.Quellen.OrderBy(q => q.Rang).ThenBy(q => q.Kennung, StringComparer.OrdinalIgnoreCase))
+        var geaendert = false;
+        foreach (var q in quellen)
         {
-            if (vergeben.Add(q.Rang))
+            var m = AlteKennung.Match((q.Kennung ?? string.Empty).Trim());
+            if (!m.Success)
             {
                 continue;
             }
 
-            hoechster++;
-            q.Rang = hoechster;
-            vergeben.Add(q.Rang);
+            if (!int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nummer))
+            {
+                continue;
+            }
+
+            // Only when the priority was not set separately - otherwise the
+            // number is a real part of the tag.
+            if (q.Rang != 50 && q.Rang != nummer)
+            {
+                continue;
+            }
+
+            q.Rang = nummer;
+            q.Kennung = m.Groups[2].Value.Trim();
+            geaendert = true;
+        }
+
+        return geaendert;
+    }
+
+    /// <summary>
+    /// Gives every source a unique name. The tag is not unique (it may stand for
+    /// a movie and a series source), so the name says which folder is meant:
+    /// "NAS Filme", "NAS Serien".
+    /// </summary>
+    private static bool NamenSetzen(IList<QuelleKonfig> quellen, IReadOnlyList<KategorieKonfig> kategorien)
+    {
+        var vergeben = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var q in quellen.Where(q => !string.IsNullOrWhiteSpace(q.Name)))
+        {
+            q.Name = q.Name.Trim();
+            vergeben.Add(q.Name);
+        }
+
+        var geaendert = false;
+        foreach (var q in quellen)
+        {
+            if (!string.IsNullOrWhiteSpace(q.Name))
+            {
+                continue;
+            }
+
+            var basis = string.IsNullOrWhiteSpace(q.Kennung) ? "Quelle" : q.Kennung.Trim();
+            var art = Arten(kategorien, q);
+            var zusatz = art.Serien && art.Filme ? string.Empty : art.Serien ? " Serien" : " Filme";
+            var name = basis + zusatz;
+
+            var nummer = 2;
+            while (!vergeben.Add(name))
+            {
+                name = basis + zusatz + " " + nummer.ToString(CultureInfo.InvariantCulture);
+                nummer++;
+            }
+
+            q.Name = name;
+            geaendert = true;
+        }
+
+        return geaendert;
+    }
+
+    /// <summary>
+    /// Ensures that no priority is assigned twice within one media kind - that is
+    /// what keeps the file names apart when two sources carry the same tag.
+    /// Across media kinds the same priority is fine: the trees are separate.
+    /// </summary>
+    public static void RaengeEindeutig(IList<QuelleKonfig> quellen, IReadOnlyList<KategorieKonfig> kategorien)
+    {
+        foreach (var istSerie in new[] { false, true })
+        {
+            var vergeben = new HashSet<int>();
+            var hoechster = quellen.Count == 0 ? 0 : quellen.Max(q => q.Rang);
+
+            foreach (var q in quellen
+                         .OrderBy(q => q.Rang)
+                         .ThenBy(q => string.IsNullOrWhiteSpace(q.Name) ? q.Kennung : q.Name, StringComparer.OrdinalIgnoreCase)
+                         .ToList())
+            {
+                var art = Arten(kategorien, q);
+                if (!(istSerie ? art.Serien : art.Filme))
+                {
+                    continue;
+                }
+
+                if (vergeben.Add(q.Rang))
+                {
+                    continue;
+                }
+
+                hoechster++;
+                q.Rang = hoechster;
+                vergeben.Add(q.Rang);
+            }
         }
     }
 
@@ -125,9 +223,9 @@ public static class Umzug
     /// Media kinds that a row serves: movies, series or both (without a
     /// default category the source applies to both kinds).
     /// </summary>
-    private static (bool Filme, bool Serien) Arten(Jellyfin.Plugin.CrossSourceMerge.PluginConfiguration cfg, QuelleKonfig q)
+    private static (bool Filme, bool Serien) Arten(IReadOnlyList<KategorieKonfig> kategorien, QuelleKonfig q)
     {
-        return Kategorien.Art(cfg.Kategorien, q.StandardKategorie) switch
+        return Kategorien.Art(kategorien, q.StandardKategorie) switch
         {
             true => (false, true),
             false => (true, false),
@@ -136,55 +234,50 @@ public static class Umzug
     }
 
     /// <summary>
-    /// Source tags that are assigned more than once within one media kind. The
-    /// tag appears in the file name, and the plan maps the entries per title
-    /// through it - two movie sources with the same tag would plan the same
-    /// entry twice and never map the file of the second source.
-    /// Across media kinds the same tag is harmless: the trees are separate,
-    /// and "3 NAS" for movies and "3 NAS" for series reads better in Jellyfin
-    /// than "3 NAS" and "3 NAS Serien".
+    /// Everything that would make two sources fight over the same file name or
+    /// the same state key: a name used twice, or a priority used twice within
+    /// one media kind. A tag used twice is allowed - the priority separates it.
     /// </summary>
-    public static List<string> DoppelteKennungen(Jellyfin.Plugin.CrossSourceMerge.PluginConfiguration cfg)
-    {
-        var doppelt = new List<string>();
-
-        foreach (var gruppe in cfg.Quellen
-                     .Where(q => !string.IsNullOrWhiteSpace(q.Kennung))
-                     .GroupBy(q => q.Kennung.Trim(), StringComparer.OrdinalIgnoreCase)
-                     .Where(g => g.Count() > 1))
-        {
-            var zeilen = gruppe.Select(q => Arten(cfg, q)).ToList();
-            if (zeilen.Count(a => a.Filme) > 1 || zeilen.Count(a => a.Serien) > 1)
-            {
-                doppelt.Add(gruppe.Key);
-            }
-        }
-
-        return doppelt;
-    }
-
-    /// <summary>Warning hints for the front end (duplicate tag/rank).</summary>
-    public static List<string> Hinweise(Jellyfin.Plugin.CrossSourceMerge.PluginConfiguration cfg)
+    public static List<string> Kollisionen(IReadOnlyList<QuelleKonfig> quellen, IReadOnlyList<KategorieKonfig> kategorien)
     {
         var liste = new List<string>();
 
-        foreach (var kennung in DoppelteKennungen(cfg))
+        foreach (var gruppe in quellen
+                     .Where(q => !string.IsNullOrWhiteSpace(q.Name))
+                     .GroupBy(q => q.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+                     .Where(g => g.Count() > 1))
         {
             liste.Add(string.Format(
                 CultureInfo.InvariantCulture,
-                "Source tag '{0}' is duplicated within one media kind - only once per media kind.",
-                kennung));
-        }
-
-        foreach (var gruppe in cfg.Quellen.GroupBy(q => q.Rang).Where(g => g.Count() > 1))
-        {
-            liste.Add(string.Format(
-                CultureInfo.InvariantCulture,
-                "Rank {0} is assigned {1} times.",
+                "Source name '{0}' is used {1} times - the name is the key of the mapping, it has to be unique.",
                 gruppe.Key,
                 gruppe.Count()));
         }
 
+        foreach (var istSerie in new[] { false, true })
+        {
+            foreach (var gruppe in quellen
+                         .Where(q =>
+                         {
+                             var art = Arten(kategorien, q);
+                             return istSerie ? art.Serien : art.Filme;
+                         })
+                         .GroupBy(q => q.Rang)
+                         .Where(g => g.Count() > 1))
+            {
+                liste.Add(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Priority {0} is assigned {1} times for {2} - the tag may repeat, the priority may not.",
+                    gruppe.Key,
+                    gruppe.Count(),
+                    istSerie ? "series" : "movies"));
+            }
+        }
+
         return liste;
     }
+
+    /// <summary>Warning hints for the front end (duplicate name/priority).</summary>
+    public static List<string> Hinweise(IReadOnlyList<QuelleKonfig> quellen, IReadOnlyList<KategorieKonfig> kategorien)
+        => Kollisionen(quellen, kategorien);
 }

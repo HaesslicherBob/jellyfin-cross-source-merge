@@ -12,6 +12,8 @@ obj/
 .vscode/
 *.zip
 *.nupkg
+# jprm build artifacts (the catalog is manifest.json)
+meta-*.json
 
 # operating system
 .DS_Store

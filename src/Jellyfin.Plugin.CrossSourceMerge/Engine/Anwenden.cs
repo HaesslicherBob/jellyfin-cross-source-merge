@@ -92,7 +92,13 @@ public static class Anwenden
                 }
 
                 // Source missing. Do not touch an existing entry.
-                if (zielInfo.Exists || istVerweis)
+                // An empty container from an earlier run is no placeholder -
+                // it would stay unplayable forever. Rewrite it.
+                if (zielInfo.Exists && !istVerweis && !Schatten.Brauchbar(eintrag.Ziel))
+                {
+                    File.Delete(eintrag.Ziel);
+                }
+                else if (zielInfo.Exists || istVerweis)
                 {
                     bericht.StehenGelassen++;
                     continue;

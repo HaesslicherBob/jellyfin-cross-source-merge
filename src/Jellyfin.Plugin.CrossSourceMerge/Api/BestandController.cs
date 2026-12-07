@@ -59,7 +59,7 @@ public class BestandController : ControllerBase
                     || string.Equals(art, "tv", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(art, "serien", StringComparison.OrdinalIgnoreCase);
         var cfg = Config;
-        var zustand = Zustand.Laden(Zustandsdatei);
+        var zustand = Zustand.Laden(Zustandsdatei, cfg.Quellen);
         var index = AusBibliothek();
 
         // "alle" means: movies and series in one list. Each row carries
@@ -84,6 +84,10 @@ public class BestandController : ControllerBase
 
         var offen = alle.Count(z => z.Status != "zugeordnet");
 
+        // Ignored source folders stay in the list - they are only kept out of
+        // the target tree. The UI needs them for the "ignored" filter.
+        var ignoriertMenge = new HashSet<string>(zustand.Ignoriert, StringComparer.OrdinalIgnoreCase);
+
         IEnumerable<Bestand.Zeile> gefiltert = alle;
         var wunsch = (status ?? "offen").Trim().ToLowerInvariant();
         gefiltert = wunsch switch
@@ -92,7 +96,8 @@ public class BestandController : ControllerBase
             "zugeordnet" => gefiltert.Where(z => z.Status == "zugeordnet"),
             "ohne-kennung" => gefiltert.Where(z => z.Status == "ohne-kennung"),
             "ohne-info" => gefiltert.Where(z => z.OhneInfo),
-            _ => gefiltert.Where(z => z.Status != "zugeordnet")
+            "ignoriert" => gefiltert.Where(z => ignoriertMenge.Contains(z.Pfad)),
+            _ => gefiltert.Where(z => z.Status != "zugeordnet" && !ignoriertMenge.Contains(z.Pfad))
         };
 
         if (!string.IsNullOrWhiteSpace(kategorie))
@@ -162,7 +167,14 @@ public class BestandController : ControllerBase
                 status = z.Status,
                 ohneInfo = z.OhneInfo,
                 fehlt = z.Fehlt,
-                kategorien = z.Kategorien
+                kategorien = z.Kategorien,
+                ignoriert = ignoriertMenge.Contains(z.Pfad),
+
+                // Default of THIS row: a mixed list shows films and series,
+                // and both kinds have their own default tree. The list-wide
+                // value below stays for compatibility.
+                standardKategorie = Kategorien.Standard(cfg.Kategorien, z.Art == "series")?.Name,
+                fremdeStandard = Kategorien.Standard(cfg.Kategorien, z.Art != "series")?.Name
             })
             .ToList();
 
@@ -171,6 +183,7 @@ public class BestandController : ControllerBase
             gesamt = alle.Count,
             offen,
             gefiltert = sortiert.Count,
+            ignoriert = alle.Count(z => ignoriertMenge.Contains(z.Pfad)),
             seite = aktuelle,
             seiten,
             groesse = proSeite,
@@ -191,11 +204,82 @@ public class BestandController : ControllerBase
             // Default category of the other kind: a film that is really a
             // series is filed there in one step, without picking a tree first.
             fremdeStandard = Kategorien.Standard(cfg.Kategorien, !serie)?.Name,
-            quellen = cfg.Quellen.Select(q => q.Kennung).ToList(),
+            // The name identifies a source now - the tag may stand for two of
+            // them and would collide in the filter and in the legend.
+            quellen = cfg.Quellen
+                .Select(q => string.IsNullOrWhiteSpace(q.Name) ? q.Kennung : q.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList(),
             standardKategorie = Kategorien.Standard(cfg.Kategorien, serie)?.Name,
             tmdbSchluessel = !string.IsNullOrWhiteSpace(cfg.TmdbSchluessel),
             omdbSchluessel = !string.IsNullOrWhiteSpace(cfg.OmdbSchluessel),
             zeilen = teil
+        });
+    }
+
+    /// <summary>Puts source folders on the ignore list or takes them off.</summary>
+    [HttpPost("Ignorieren")]
+    public ActionResult<object> Ignorieren([FromBody] IgnorierAnfrage anfrage)
+    {
+        var pfade = (anfrage.Pfade ?? new List<string>())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (pfade.Count == 0)
+        {
+            return BadRequest(new { hinweis = "No folder given" });
+        }
+
+        var cfg = Config;
+        var zustand = Zustand.Laden(Zustandsdatei, cfg.Quellen);
+        var menge = new HashSet<string>(zustand.Ignoriert, StringComparer.OrdinalIgnoreCase);
+        var aufDieListe = anfrage.Ignorieren ?? true;
+
+        var geaendert = 0;
+        foreach (var pfad in pfade)
+        {
+            geaendert += (aufDieListe ? menge.Add(pfad) : menge.Remove(pfad)) ? 1 : 0;
+        }
+
+        // The front end knows the target folder of every row; keeping it
+        // lets the clean-up remove an ignored folder without waiting.
+        if (anfrage.Ziele is not null)
+        {
+            foreach (var (pfad, ziel) in anfrage.Ziele)
+            {
+                var sauber = (pfad ?? string.Empty).Trim();
+                if (sauber.Length == 0)
+                {
+                    continue;
+                }
+
+                if (aufDieListe && !string.IsNullOrWhiteSpace(ziel))
+                {
+                    zustand.IgnoriertZiel[sauber] = ziel.Trim();
+                }
+                else
+                {
+                    zustand.IgnoriertZiel.Remove(sauber);
+                }
+            }
+        }
+
+        foreach (var p in pfade.Where(p => !aufDieListe))
+        {
+            zustand.IgnoriertZiel.Remove(p);
+        }
+
+        zustand.Ignoriert = menge.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        zustand.Speichern();
+        Bestand.Verwerfen();
+
+        return Ok(new
+        {
+            ignoriert = zustand.Ignoriert.Count,
+            geaendert,
+            aufDerListe = aufDieListe
         });
     }
 
@@ -208,6 +292,19 @@ public class BestandController : ControllerBase
         "status" => z.Status,
         _ => string.IsNullOrWhiteSpace(z.IstName) ? null : z.IstName
     };
+
+    /// <summary>Request: folders to ignore, and whether to add or remove them.</summary>
+    public sealed class IgnorierAnfrage
+    {
+        /// <summary>Full paths of the source folders.</summary>
+        public List<string>? Pfade { get; set; }
+
+        /// <summary>Target folder per source path, so it can leave at once.</summary>
+        public Dictionary<string, string>? Ziele { get; set; }
+
+        /// <summary>True adds, false removes.</summary>
+        public bool? Ignorieren { get; set; }
+    }
 
     private TmdbIndex AusBibliothek()
     {

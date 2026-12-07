@@ -12,11 +12,22 @@ public sealed class Zustand
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
+    /// <summary>Length of a placeholder in seconds - black image, stream image only.</summary>
+    public const int AttrappenSekunden = 2;
+
     /// <summary>Size/duration/resolution per title ('art|key').</summary>
     public Dictionary<string, Manifestwert> Manifest { get; set; } = new(StringComparer.Ordinal);
 
     /// <summary>Display name chosen once per title ('art|key').</summary>
     public Dictionary<string, string> Namen { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Target folder that belongs to an ignored source path (path to folder
+    /// name). Ignored entries leave the scan, so their target folder is an
+    /// orphan - this map lets the clean-up move it right away instead of
+    /// waiting for the age limit.
+    /// </summary>
+    public Dictionary<string, string> IgnoriertZiel { get; set; } = new(StringComparer.Ordinal);
 
     /// <summary>Manual mapping per source folder.</summary>
     public Dictionary<string, Zuordnung> Zuordnungen { get; set; } = new(StringComparer.Ordinal);
@@ -27,12 +38,137 @@ public sealed class Zustand
     /// <summary>Title keys that mean the same title despite a differing name.</summary>
     public Dictionary<string, string> Aliasse { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Manual mapping for a source folder. Stored keys are full paths; older
+    /// states and hand-written entries may carry the bare folder name, so both
+    /// are tried before the whole map is searched by trailing name.
+    /// </summary>
+    public static Zuordnung? Hand(IReadOnlyDictionary<string, Zuordnung>? zuordnungen, string? pfad)
+    {
+        if (zuordnungen is null || zuordnungen.Count == 0 || string.IsNullOrWhiteSpace(pfad))
+        {
+            return null;
+        }
+
+        var sauber = pfad.TrimEnd('/', '\\');
+        if (zuordnungen.TryGetValue(sauber, out var direkt))
+        {
+            return direkt;
+        }
+
+        var name = Path.GetFileName(sauber);
+        if (string.IsNullOrEmpty(name))
+        {
+            return null;
+        }
+
+        if (zuordnungen.TryGetValue(name, out var kurz))
+        {
+            return kurz;
+        }
+
+        foreach (var (schluessel, eintrag) in zuordnungen)
+        {
+            if (string.Equals(Path.GetFileName(schluessel.TrimEnd('/', '\\')), name, StringComparison.OrdinalIgnoreCase))
+            {
+                return eintrag;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Source folders the user put on the ignore list (full paths). They are
+    /// not written into the target tree; existing entries become orphans and
+    /// move to '&lt;target&gt;-alt' like any other orphan.
+    /// </summary>
+    public List<string> Ignoriert { get; set; } = new();
+
     /// <summary>Path of the state file (not persisted).</summary>
     [JsonIgnore]
     public string Pfad { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Renames the keys 'tag|folder' to 'name|folder'. The tag is no longer an
+    /// identity: two sources may carry the same tag. A key whose tag belongs to
+    /// several sources is copied to every one of them - the category the user
+    /// chose then applies exactly as before the rename.
+    /// </summary>
+    public void QuellenNamenNachziehen(IReadOnlyList<QuelleKonfig>? quellen)
+    {
+        if (quellen is null || quellen.Count == 0)
+        {
+            return;
+        }
+
+        var zuordnung = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var q in quellen)
+        {
+            var tag = (q.Kennung ?? string.Empty).Trim();
+            var name = (q.Name ?? string.Empty).Trim();
+            if (tag.Length == 0 || name.Length == 0 || string.Equals(tag, name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!zuordnung.TryGetValue(tag, out var namen))
+            {
+                namen = new List<string>();
+                zuordnung[tag] = namen;
+            }
+
+            if (!namen.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                namen.Add(name);
+            }
+        }
+
+        if (zuordnung.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var (schluessel, werte) in Kategorien.ToList())
+        {
+            var trenner = schluessel.IndexOf('|', StringComparison.Ordinal);
+            if (trenner <= 0)
+            {
+                continue;
+            }
+
+            var vorn = schluessel[..trenner];
+            if (!zuordnung.TryGetValue(vorn, out var namen))
+            {
+                continue;
+            }
+
+            Kategorien.Remove(schluessel);
+            var rest = schluessel[trenner..];
+            foreach (var name in namen)
+            {
+                var neu = (name + rest).ToLowerInvariant();
+                if (!Kategorien.TryGetValue(neu, out var ziel))
+                {
+                    ziel = new List<string>();
+                    Kategorien[neu] = ziel;
+                }
+
+                foreach (var wert in werte)
+                {
+                    if (!ziel.Contains(wert, StringComparer.OrdinalIgnoreCase))
+                    {
+                        ziel.Add(wert);
+                    }
+                }
+            }
+        }
+    }
+
     /// <summary>Reads the state; if the file is missing, it starts empty.</summary>
-    public static Zustand Laden(string pfad)
+    /// <param name="pfad">Path of the state file.</param>
+    /// <param name="quellen">Sources, to rename state keys from tag to name.</param>
+    public static Zustand Laden(string pfad, IReadOnlyList<QuelleKonfig>? quellen = null)
     {
         var z = new Zustand { Pfad = pfad };
         try
@@ -47,6 +183,10 @@ public sealed class Zustand
                     z.Kategorien = new Dictionary<string, List<string>>(gelesen.Kategorien ?? new(), StringComparer.Ordinal);
                     z.Aliasse = new Dictionary<string, string>(gelesen.Aliasse ?? new(), StringComparer.Ordinal);
                     z.Namen = new Dictionary<string, string>(gelesen.Namen ?? new(), StringComparer.Ordinal);
+                    // The ignore list lives in the state as well - without this
+                    // copy every load would quietly drop it.
+                    z.Ignoriert = new List<string>(gelesen.Ignoriert ?? new());
+                    z.IgnoriertZiel = new Dictionary<string, string>(gelesen.IgnoriertZiel ?? new(), StringComparer.Ordinal);
                     foreach (var k in z.Namen.Keys.ToList())
                     {
                         z.Namen[k] = Textregeln.NameNormalisieren(z.Namen[k]);
@@ -60,6 +200,7 @@ public sealed class Zustand
             z = new Zustand { Pfad = pfad };
         }
 
+        z.QuellenNamenNachziehen(quellen);
         return z;
     }
 
@@ -77,33 +218,53 @@ public sealed class Zustand
         File.Move(temp, Pfad, overwrite: true);
     }
 
-    /// <summary>Remembers size and image data of a source file.</summary>
-    public void Merken(string art, string schluessel, long groesse, int? breite, int? hoehe, int? dauer, string quelle)
+    /// <summary>Remembers size and stream data of a source file.</summary>
+    public void Merken(string art, string schluessel, long groesse, Medienprofil profil, string quelle)
     {
         Manifest[Schluessel(art, schluessel)] = new Manifestwert
         {
             Groesse = groesse,
-            Breite = breite,
-            Hoehe = hoehe,
-            Dauer = dauer,
+            Breite = profil.Breite,
+            Hoehe = profil.Hoehe,
+            Dauer = profil.Dauer,
+            Videocodec = profil.Videocodec,
+            Audiocodec = profil.Audiocodec,
+            Kanaele = profil.Kanaele,
+            Audiospuren = profil.Audiospuren,
             Quelle = quelle,
             Stand = DateTime.UtcNow
         };
     }
 
-    /// <summary>Values for a placeholder; without an entry 5400 s at 1920x1080.</summary>
-    public (int Dauer, int Breite, int Hoehe) ManifestWerte(string art, string schluessel)
+    /// <summary>
+    /// Values for a placeholder. It stays short - only the stream image has
+    /// to match the original, not the running time.
+    /// </summary>
+    public Attrappenwerte ManifestWerte(string art, string schluessel)
     {
-        if (Manifest.TryGetValue(Schluessel(art, schluessel), out var m))
+        var standard = new Attrappenwerte(
+            Zustand.AttrappenSekunden, 1920, 1080, "h264", "aac", 2, 1);
+
+        if (!Manifest.TryGetValue(Schluessel(art, schluessel), out var m))
         {
-            // Placeholder files carry tiny image data - that would make the
-            // placeholder unusable, so take the default instead.
-            var breite = m.Breite is >= 320 ? m.Breite!.Value : 1920;
-            var hoehe = m.Hoehe is >= 240 ? m.Hoehe!.Value : 1080;
-            return (m.Dauer is > 60 ? m.Dauer.Value : 5400, breite, hoehe);
+            return standard;
         }
 
-        return (5400, 1920, 1080);
+        // A recorded profile of a broken file (e.g. 65 bytes) says nothing -
+        // then the standard applies.
+        var breite = m.Breite is >= 160 ? m.Breite!.Value : standard.Breite;
+        var hoehe = m.Hoehe is >= 120 ? m.Hoehe!.Value : standard.Hoehe;
+        var kanaele = m.Kanaele is >= 1 and <= 8 ? m.Kanaele!.Value : standard.Kanaele;
+        var spuren = m.Audiospuren is >= 1 and <= 8 ? m.Audiospuren!.Value : standard.Audiospuren;
+
+        return new Attrappenwerte(
+            Zustand.AttrappenSekunden,
+            breite,
+            hoehe,
+            string.IsNullOrWhiteSpace(m.Videocodec) ? standard.Videocodec : m.Videocodec,
+            string.IsNullOrWhiteSpace(m.Audiocodec) ? standard.Audiocodec : m.Audiocodec,
+            kanaele,
+            spuren);
     }
 
     /// <summary>Normalized key for the manifest.</summary>
@@ -126,12 +287,34 @@ public sealed class Manifestwert
     /// <summary>Duration in seconds.</summary>
     public int? Dauer { get; set; }
 
+    /// <summary>Video codec of the source (h264, hevc, av1 ...).</summary>
+    public string? Videocodec { get; set; }
+
+    /// <summary>Audio codec of the source (aac, ac3, eac3, dts ...).</summary>
+    public string? Audiocodec { get; set; }
+
+    /// <summary>Channels of the first audio track.</summary>
+    public int? Kanaele { get; set; }
+
+    /// <summary>Number of audio tracks.</summary>
+    public int? Audiospuren { get; set; }
+
     /// <summary>File the values came from.</summary>
     public string? Quelle { get; set; }
 
     /// <summary>Time of recording.</summary>
     public DateTime Stand { get; set; }
 }
+
+/// <summary>What a placeholder has to look like to be indistinguishable.</summary>
+public readonly record struct Attrappenwerte(
+    int Dauer,
+    int Breite,
+    int Hoehe,
+    string? Videocodec,
+    string? Audiocodec,
+    int Kanaele,
+    int Audiospuren);
 
 /// <summary>Manual mapping source folder -> TMDB id.</summary>
 public sealed class Zuordnung

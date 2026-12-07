@@ -33,7 +33,7 @@ public sealed class TmdbIndex
     /// <summary>Add an entry.</summary>
     public void Merken(string id, string titel, int? jahr)
     {
-        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(titel))
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(titel) || id.Trim('0').Length == 0)
         {
             return;
         }

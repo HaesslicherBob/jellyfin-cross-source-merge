@@ -134,6 +134,36 @@ public static partial class Textregeln
            && (tmdbId.StartsWith("19", StringComparison.Ordinal) || tmdbId.StartsWith("20", StringComparison.Ordinal));
 
     /// <summary>
+    /// Title as a search needs it: no year in parentheses and no status words
+    /// at the end ("NEU", "NEW", "DE", "GER", "HD"). A search with them finds
+    /// nothing, and then the work keeps the source's name forever.
+    /// </summary>
+    public static string Suchtitel(string name)
+    {
+        // Both ends work inward: 'Titel (2026) NEU' first loses NEU, then the
+        // year - one pass in the other order would keep the year.
+        var titel = (name ?? string.Empty).Trim();
+        while (true)
+        {
+            var ohneStatus = Regex.Replace(titel, @"\s+(NEU|NEW|DE|GER|HD|UHD|4K)$", string.Empty).Trim();
+            if (!string.Equals(ohneStatus, titel, StringComparison.Ordinal))
+            {
+                titel = ohneStatus;
+                continue;
+            }
+
+            var ohneAnhang = TitelOhneAnhang(titel);
+            if (!string.Equals(ohneAnhang, titel, StringComparison.Ordinal))
+            {
+                titel = ohneAnhang;
+                continue;
+            }
+
+            return titel;
+        }
+    }
+
+    /// <summary>
     /// Cuts off the year and tag that a self-built name carries at the end -
     /// repeated as well.
     /// </summary>
@@ -161,6 +191,30 @@ public static partial class Textregeln
     }
 
     /// <summary>
+    /// Does the title already carry the year in brackets? 'Affection (2026)
+    /// NEU' does: the year then must not be appended a second time.
+    /// </summary>
+    public static bool HatJahr(string? titel, string? jahr)
+        => !string.IsNullOrWhiteSpace(jahr)
+           && Regex.IsMatch(titel ?? string.Empty, @"\(" + Regex.Escape(jahr!) + @"\)");
+
+    /// <summary>
+    /// Removes the year that sits inside the title - for names where the year
+    /// has to stand at the end (four-digit id, see <see cref="JahresFalle"/>).
+    /// </summary>
+    public static string JahrHeraus(string? titel, string? jahr)
+    {
+        var t = titel ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(jahr))
+        {
+            return t;
+        }
+
+        var ohne = Regex.Replace(t, @"\s*\(" + Regex.Escape(jahr!) + @"\)", string.Empty);
+        return Regex.Replace(ohne, @"\s+", " ").Trim();
+    }
+
+    /// <summary>
     /// Brings a self-built name into the one form: 'Title (Year)
     /// [tmdbid-1]'. Duplicate suffixes are collapsed, and with a four-digit
     /// tag, year and tag swap places (JahresFalle). Use only for names from
@@ -168,8 +222,9 @@ public static partial class Textregeln
     /// </summary>
     public static string NameNormalisieren(string? name)
     {
-        var rest = TitelOhneAnhang(name);
-        var ganz = (name ?? string.Empty).Trim();
+        var bereinigt = OhneNullkennung(name);
+        var rest = TitelOhneAnhang(bereinigt);
+        var ganz = bereinigt.Trim();
 
         if (rest.Length == 0)
         {
@@ -377,6 +432,19 @@ public static partial class Textregeln
     }
 
     /// <summary>TMDB id from a name ('... [tmdbid-123]') or null.</summary>
+    /// <summary>
+    /// Drops a tag that carries no id ('[tmdbid-0]'): '0' is the source's
+    /// placeholder for 'unknown', and a name must not pretend to know more
+    /// than it does.
+    /// </summary>
+    public static string OhneNullkennung(string? name)
+    {
+        var roh = (name ?? string.Empty).Trim();
+        var k = Regex.Match(roh, @"\s*\[(?:tmdb|tvdb|imdb)id-0*\]\s*$", RegexOptions.IgnoreCase);
+        // Only the tag goes: TitelOhneAnhang would strip the year as well.
+        return k.Success ? roh[..k.Index].TrimEnd() : roh;
+    }
+
     public static string? TmdbAusNamen(string name)
     {
         var m = Regex.Match(name, @"\[(?:tmdb|themoviedb)id[=\-](\d+)\]", RegexOptions.IgnoreCase);

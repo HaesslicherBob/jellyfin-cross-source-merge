@@ -109,13 +109,13 @@ public class MergeTask : IScheduledTask
 
         var statusdatei = Takt.Statusdatei(_pfade);
 
-        var doppelt = Umzug.DoppelteKennungen(cfg);
-        if (doppelt.Count > 0)
+        var kollisionen = Umzug.Kollisionen(cfg.Quellen, cfg.Kategorien);
+        if (kollisionen.Count > 0)
         {
-            var text = "Id assigned more than once: " + string.Join(", ", doppelt);
+            var text = string.Join(" / ", kollisionen);
             _logger.LogError(
-                "Cross-Source Merge: run aborted - {Text}. Two sources with the same id "
-                + "would plan the same entry twice and never map the file of the second source.",
+                "Cross-Source Merge: run aborted - {Text}. A name or a priority that two "
+                + "sources share would plan the same entry twice and never map the second source.",
                 text);
             new Laufstatus
             {

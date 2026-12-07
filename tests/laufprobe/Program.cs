@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.CrossSourceMerge;
 using Jellyfin.Plugin.CrossSourceMerge.Engine;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -195,7 +196,7 @@ if (args.Contains("--schatten"))
     File.CreateSymbolicLink(Path.Combine(z, "Werk A", "B - 1 Lokal.mkv"), Path.Combine(q, "b.mkv"));
 
     var zustand = Zustand.Laden(Path.Combine(basis, "zustand.json"));
-    zustand.Merken("movie", "tmdb:4711", 999, 1280, 720, 120, "/egal");
+    zustand.Merken("movie", "tmdb:4711", 999, new Medienprofil(120, 1280, 720, null, null, null, null), "/egal");
 
     // Source disappears.
     Directory.Delete(q, true);
@@ -308,7 +309,7 @@ esGruppe.Beitraege["1 Probe"] = new Quellenbeitrag
 };
 var esQuellen = new List<Quelle>
 {
-    new Quelle { Kennung = "1 Probe", Art = Quellenart.Lokal, Rang = 0, Pfad = "/probe/1" }
+    new Quelle { Name = "1 Probe", Kennung = "Probe", Art = Quellenart.Lokal, Rang = 1, Pfad = "/probe/1" }
 };
 var esGruppen = new Dictionary<string, Gruppe>(StringComparer.Ordinal) { [esGruppe.Schluessel] = esGruppe };
 var esPlan = Planen.Serien(esGruppen, "/ziel-serien", esQuellen, folgenErfinden: true);
@@ -318,6 +319,113 @@ Pruefe("Film as series: episode name", "true", esPlan.Any(e => e.Ziel.Contains("
 Pruefe("Film as series: marked as series", "true", esPlan.All(e => e.IstSerie).ToString().ToLowerInvariant());
 Pruefe("Film as series: opt-in only", "0",
     Planen.Serien(esGruppen, "/ziel-serien", esQuellen, folgenErfinden: false).Count.ToString());
+
+// Priority in front of the tag: two sources of the same media kind may carry
+// the same tag, the priority keeps the file names apart.
+var dupGruppe = new Gruppe
+{
+    Schluessel = "tmdb:4242",
+    Anzeigename = "Beispiel (1999) [tmdbid-4242]",
+    TmdbId = "4242"
+};
+dupGruppe.Beitraege["NAS Eins"] = new Quellenbeitrag
+{
+    Wurzel = "/probe/a",
+    Ordner = "/probe/a/Beispiel (1999)",
+    Datei = "/probe/a/Beispiel (1999)/Beispiel (1999).mkv"
+};
+dupGruppe.Beitraege["NAS Zwei"] = new Quellenbeitrag
+{
+    Wurzel = "/probe/b",
+    Ordner = "/probe/b/Beispiel (1999)",
+    Datei = "/probe/b/Beispiel (1999)/Beispiel (1999).mkv"
+};
+var dupQuellen = new List<Quelle>
+{
+    new Quelle { Name = "NAS Eins", Kennung = "NAS", Art = Quellenart.Nas, Rang = 5, Pfad = "/probe/a" },
+    new Quelle { Name = "NAS Zwei", Kennung = "NAS", Art = Quellenart.Nas, Rang = 7, Pfad = "/probe/b" }
+};
+var dupPlan = Planen.Filme(
+    new Dictionary<string, Gruppe>(StringComparer.Ordinal) { [dupGruppe.Schluessel] = dupGruppe },
+    "/ziel-filme",
+    dupQuellen);
+Pruefe("Prio before tag: two files", "2", dupPlan.Count.ToString());
+Pruefe(
+    "Prio before tag: 5 NAS",
+    "true",
+    dupPlan.Any(e => e.Ziel.EndsWith(" - 5 NAS.mkv", StringComparison.Ordinal)).ToString().ToLowerInvariant());
+Pruefe(
+    "Prio before tag: 7 NAS",
+    "true",
+    dupPlan.Any(e => e.Ziel.EndsWith(" - 7 NAS.mkv", StringComparison.Ordinal)).ToString().ToLowerInvariant());
+Pruefe(
+    "Prio before tag: names differ",
+    "2",
+    dupPlan.Select(e => e.Ziel).Distinct(StringComparer.Ordinal).Count().ToString());
+
+// Series take the same suffix: title - SxxExx - prio tag. Two series sources
+// with the same tag must not collide there either.
+var serienGruppe = new Gruppe
+{
+    Schluessel = "tvdb:407966",
+    Anzeigename = "Serie (2017) [tvdbid-407966]",
+    TmdbId = "407966"
+};
+serienGruppe.Beitraege["Stream Eins"] = new Quellenbeitrag
+{
+    Wurzel = "/probe/s1",
+    Ordner = "/probe/s1/Serie",
+    Folgen = new Dictionary<(int, int), List<string>> { [(1, 7)] = new List<string> { "/probe/s1/Serie/S01E07.strm" } }
+};
+serienGruppe.Beitraege["Stream Zwei"] = new Quellenbeitrag
+{
+    Wurzel = "/probe/s2",
+    Ordner = "/probe/s2/Serie",
+    Folgen = new Dictionary<(int, int), List<string>> { [(1, 7)] = new List<string> { "/probe/s2/Serie/S01E07.mkv" } }
+};
+var serienPlan = Planen.Serien(
+    new Dictionary<string, Gruppe>(StringComparer.Ordinal) { [serienGruppe.Schluessel] = serienGruppe },
+    "/ziel-serien",
+    new List<Quelle>
+    {
+        new Quelle { Name = "Stream Eins", Kennung = "Stream", Art = Quellenart.Stream, Rang = 2, Pfad = "/probe/s1" },
+        new Quelle { Name = "Stream Zwei", Kennung = "Stream", Art = Quellenart.Stream, Rang = 4, Pfad = "/probe/s2" }
+    });
+Pruefe("Series: two entries", "2", serienPlan.Count.ToString());
+Pruefe(
+    "Series: name form",
+    "Serie (2017) [tvdbid-407966]/Season 01/Serie (2017) [tvdbid-407966] - S01E07 - 2 Stream.strm",
+    serienPlan[0].Ziel.Substring(serienPlan[0].Ziel.IndexOf("Serie (2017)", StringComparison.Ordinal)));
+Pruefe(
+    "Series: priority before tag",
+    "S01E07 - 4 Stream.mkv",
+    serienPlan[1].Ziel.Substring(serienPlan[1].Ziel.Length - "S01E07 - 4 Stream.mkv".Length));
+Pruefe("Series: names differ", "2", serienPlan.Select(e => e.Ziel).Distinct(StringComparer.Ordinal).Count().ToString());
+
+// Relocation: two folders, one tag, no names yet. The old tag '3 NAS' already
+// carried the priority, so splitting it keeps every existing file name.
+var umKategorien = new List<KategorieKonfig>
+{
+    new KategorieKonfig { Name = "Filme", Zielpfad = "/ziel-filme", Standard = true },
+    new KategorieKonfig { Name = "Serien", IstSerie = true, Zielpfad = "/ziel-serien", Standard = true }
+};
+var umQuellen = new List<QuelleKonfig>
+{
+    new QuelleKonfig { FilmePfad = "/alt/filme", Kennung = "3 NAS", Art = Quellenart.Nas, StandardKategorie = "Filme" },
+    new QuelleKonfig { SerienPfad = "/alt/serien", Kennung = "3 NAS", Art = Quellenart.Nas, StandardKategorie = "Serien" }
+};
+Umzug.Anwenden(umQuellen, umKategorien);
+Pruefe("Relocation: two rows", "2", umQuellen.Count.ToString());
+Pruefe("Relocation: tag split", "NAS|NAS", string.Join("|", umQuellen.Select(q => q.Kennung)));
+Pruefe("Relocation: priority kept", "3|3", string.Join("|", umQuellen.Select(q => q.Rang)));
+Pruefe("Relocation: names", "NAS Filme|NAS Serien", string.Join("|", umQuellen.Select(q => q.Name)));
+Pruefe("Relocation: no collision", "0", Umzug.Kollisionen(umQuellen, umKategorien).Count.ToString());
+
+// The tag may repeat across media kinds, the name may not - and the same name
+// twice is what the run refuses to start with.
+umQuellen[1].Name = "NAS Filme";
+Pruefe("Duplicate name is reported", "true",
+    (Umzug.Kollisionen(umQuellen, umKategorien).Any(k => k.Contains("used 2 times", StringComparison.Ordinal))).ToString().ToLowerInvariant());
 
 // Names: do not duplicate suffixes, rearrange the trap.
 Pruefe("Name without suffix", "Horizon", Textregeln.TitelOhneAnhang("Horizon (2024) [tmdbid-1377119]"));
@@ -343,6 +451,89 @@ Pruefe(
         "The Amazing Spider-Man (2012)",
         new TmdbIndex(),
         new Dictionary<string, (string, string?)> { ["1930"] = ("The Amazing Spider-Man", "2012") }));
+
+// A stored name that already carries the year must not get it a second time
+// ('Affection (2026) NEU' -> '... NEU (2026) [tmdbid-...]' was the bug).
+var jahrImTitel = new Dictionary<string, (string, string?)> { ["1339210"] = ("Affection (2026) NEU", "2026") };
+Pruefe(
+    "TargetName year not doubled",
+    "Affection (2026) NEU [tmdbid-1339210]",
+    Scannen.ZielName("1339210", "Affection (2026) NEU [tmdbid-1339210]", new TmdbIndex(), jahrImTitel));
+
+var einmal = Scannen.ZielName("1339210", "Affection (2026) NEU [tmdbid-1339210]", new TmdbIndex(), jahrImTitel);
+Pruefe(
+    "TargetName stays the same on the next run",
+    einmal,
+    Scannen.ZielName("1339210", einmal, new TmdbIndex(), jahrImTitel));
+
+// The target name comes from TMDB, not from the source. The index carries the
+// TMDB title (filled by TmdbKatalog); whatever the provider called the folder
+// must not survive.
+var tmdbIndex = new TmdbIndex();
+tmdbIndex.Merken("1426964", "Brotherhood: Angstzustand", 2026);
+var ohneNull = TmdbIndex.AusBestand(new List<(string, string, int?)>());
+ohneNull.Merken("0", "Essen mit Freunden", 2025);
+Pruefe("id 0 is no id", "0", ohneNull.Anzahl.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+Pruefe(
+    "id 0 leaves no tag",
+    "Dinner Club Germany (2025)",
+    Textregeln.OhneNullkennung("Dinner Club Germany (2025) [tmdbid-0]"));
+Pruefe(
+    "a real id keeps its tag",
+    "Dinner Club Germany (2025) [tmdbid-280586]",
+    Textregeln.OhneNullkennung("Dinner Club Germany (2025) [tmdbid-280586]"));
+
+Pruefe(
+    "Suchtitel drops NEU and the year",
+    "Wölfe hautnah mit Bertie Gregory",
+    Textregeln.Suchtitel("Wölfe hautnah mit Bertie Gregory (2026) NEU"));
+Pruefe("Suchtitel keeps a real title", "Drachenzähmen leicht gemacht", Textregeln.Suchtitel("Drachenzähmen leicht gemacht (2025) DE NEU"));
+
+var sauber = Scannen.ZielName("1426964", "Brotherhood - Angstzustand (2026) NEU", tmdbIndex, new Dictionary<string, (string, string?)>());
+Pruefe("TargetName without source clutter", "Brotherhood: Angstzustand (2026) [tmdbid-1426964]", sauber);
+Pruefe("TargetName from TMDB is stable", sauber, Scannen.ZielName("1426964", sauber, tmdbIndex, new Dictionary<string, (string, string?)>()));
+
+var tmdb2 = new TmdbIndex();
+tmdb2.Merken("207516", "Drachenzähmen leicht gemacht", 2025);
+Pruefe(
+    "TargetName drops DE NEU",
+    "Drachenzähmen leicht gemacht (2025) [tmdbid-207516]",
+    Scannen.ZielName("207516", "Drachenzähmen leicht gemacht (2025) DE NEU", tmdb2, new Dictionary<string, (string, string?)>()));
+
+var tmdb3 = new TmdbIndex();
+tmdb3.Merken("550", "Fight Club", 1999);
+Pruefe(
+    "TargetName year from TMDB beats a wrong source year",
+    "Fight Club (1999) [tmdbid-550]",
+    Scannen.ZielName("550", "Fight Club (2001) DVDRip", tmdb3, new Dictionary<string, (string, string?)>()));
+
+// Cache: written once, read back unchanged - that is what keeps a run free of
+// requests.
+var katalogDatei = Path.Combine(Path.GetTempPath(), "csm-tmdb-" + Guid.NewGuid().ToString("N")[..6] + ".json");
+File.WriteAllText(katalogDatei, "{\"eintraege\":{\"1426964\":{\"titel\":\"Brotherhood: Angstzustand\",\"jahr\":\"2026\"}},\"fehlt\":[\"999999999\"]}");
+using (var http = new HttpClient())
+{
+    var gelesen = TmdbKatalog.Laden(katalogDatei, http, string.Empty, "de-DE", NullLogger.Instance);
+    var info = gelesen.Info("1426964");
+    Pruefe("TmdbKatalog reads a title", "Brotherhood: Angstzustand (2026)", info is null ? "null" : $"{info.Value.Titel} ({info.Value.Jahr})");
+    Pruefe("TmdbKatalog knows no other id", "null", gelesen.Info("1") is null ? "null" : "hit");
+    gelesen.Speichern();
+    var nochmal = TmdbKatalog.Laden(katalogDatei, http, string.Empty, "de-DE", NullLogger.Instance);
+    var wieder = nochmal.Info("1426964");
+    Pruefe("TmdbKatalog survives a write", "Brotherhood: Angstzustand (2026)", wieder is null ? "null" : $"{wieder.Value.Titel} ({wieder.Value.Jahr})");
+}
+File.Delete(katalogDatei);
+
+// Year trap plus year inside the title: the year moves to the end, once.
+Pruefe(
+    "TargetName trap with year inside",
+    "Training Day Fassung [tmdbid-2034] (2001)",
+    Scannen.ZielName(
+        "2034",
+        "Training Day (2001) Fassung [tmdbid-2034]",
+        new TmdbIndex(),
+        new Dictionary<string, (string, string?)> { ["2034"] = ("Training Day (2001) Fassung", "2001") }));
 
 // TVDB: entries without a TMDB counterpart keep their own id.
 Pruefe(
@@ -371,6 +562,18 @@ Pruefe("SeriesKey without an id", "dark#2017", Textregeln.SerienKey("Dark (2017)
 Pruefe("TmdbAusNamen", "333371", Textregeln.TmdbAusNamen("10 Cloverfield Lane (2016) [tmdbid-333371]") ?? "null");
 
 Pruefe("IstSample", "true", Textregeln.IstSample("/x/Film/sample/Film.mkv").ToString().ToLowerInvariant());
+
+// A dead mount must not stall the inventory: the probe gives up after 8 s.
+{
+    var toterPfad = "/media/gibt-es-nicht-" + Guid.NewGuid().ToString("N")[..6];
+    var uhr = System.Diagnostics.Stopwatch.StartNew();
+    var weg = new Quelle { Pfad = toterPfad }.Erreichbar();
+    uhr.Stop();
+    Pruefe("missing source is not reachable", "False", weg.ToString());
+    Pruefe("probe is bounded (<8 s)", "True", (uhr.Elapsed < TimeSpan.FromSeconds(8)).ToString());
+    var da = new Quelle { Pfad = Path.GetTempPath() }.Erreichbar();
+    Pruefe("existing folder is reachable", "True", da.ToString());
+}
 
 // Mapping status: an id makes a title mapped, even when the library knows no
 // title for it. Source-only titles carry their id in the folder name and must
@@ -411,6 +614,74 @@ foreach (var a in args)
     }
 }
 
+// --- Ignore list ----------------------------------------------------
+{
+    var probe = Path.Combine(Path.GetTempPath(), "csm-ignore-" + Guid.NewGuid().ToString("N"));
+    var bleibt = Path.Combine(probe, "Filme", "Bleibt (2001)");
+    var weg = Path.Combine(probe, "Filme", "Weg (2002)");
+    Directory.CreateDirectory(bleibt);
+    Directory.CreateDirectory(weg);
+    File.WriteAllText(Path.Combine(bleibt, "Bleibt.mkv"), "x");
+    File.WriteAllText(Path.Combine(weg, "Weg.mkv"), "x");
+
+    var quelle = new List<Quelle>
+    {
+        new() { Kennung = "I", Art = Quellenart.Lokal, Rang = 1, Pfad = Path.Combine(probe, "Filme") }
+    };
+    var leereZuordnung = new Dictionary<string, Zuordnung>();
+    var ohne = Scannen.Filme(quelle, TmdbIndex.AusBestand(Array.Empty<(string, string, int?)>()),
+        new Dictionary<string, (string, string?)>(), NullLogger.Instance, leereZuordnung);
+    var set = new HashSet<string>(new[] { weg }, StringComparer.OrdinalIgnoreCase);
+    var mit = Scannen.Filme(quelle, TmdbIndex.AusBestand(Array.Empty<(string, string, int?)>()),
+        new Dictionary<string, (string, string?)>(), NullLogger.Instance, leereZuordnung, set);
+
+    var datei = Path.Combine(probe, "zustand.json");
+    var zustand = Zustand.Laden(datei);
+    zustand.Ignoriert = new List<string> { weg };
+    zustand.Speichern();
+    var wieder = Zustand.Laden(datei);
+
+    // An ignored target folder leaves at once, even inside the age window -
+    // and only that one, the rest of the tree stays untouched.
+    var zielBaum = Path.Combine(probe, "merged");
+    var zielWeg = Path.Combine(zielBaum, "Weg (2002)");
+    var zielRest = Path.Combine(zielBaum, "Anders (2003)");
+    Directory.CreateDirectory(zielWeg);
+    Directory.CreateDirectory(zielRest);
+    File.WriteAllText(Path.Combine(zielRest, "Anders.mkv"), "x");
+    var bewegt = Aufraeumen.Altes(
+        zielBaum,
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+        false,
+        NullLogger.Instance,
+        30,
+        new HashSet<string>(new[] { "Weg (2002)" }, StringComparer.OrdinalIgnoreCase),
+        nurSofort: true);
+
+    var ok = ohne.Count == mit.Count + 1 && wieder.Ignoriert.Count == 1
+        && string.Equals(wieder.Ignoriert[0], weg, StringComparison.Ordinal)
+        && bewegt == 1 && !Directory.Exists(zielWeg)
+        && Directory.Exists(Path.Combine(probe, "merged-alt", "Weg (2002)"))
+        && Directory.Exists(zielRest);
+    Console.WriteLine(ok
+        ? "Ignore list: folder skipped, list survives save/load"
+        : $"Ignore list: FAIL ({ohne.Count}/{mit.Count}/{wieder.Ignoriert.Count})");
+    if (!ok)
+    {
+        fehler++;
+    }
+
+    try
+    {
+        Directory.Delete(probe, true);
+    }
+    catch
+    {
+        // Leftover in the temp folder is harmless.
+    }
+}
+
 if (quellen.Count == 0)
 {
     Console.WriteLine(fehler == 0 ? "\nAll rules pass." : $"\n{fehler} deviations.");
@@ -444,9 +715,10 @@ var leer = new Dictionary<string, (string, string?)>();
 var qliste = quellen
     .Select((p, i) => new Quelle
     {
-        Kennung = $"{i + 1} Probe",
+        Name = $"{i + 1} Probe",
+        Kennung = "Probe",
         Art = p.Contains("nas", StringComparison.OrdinalIgnoreCase) ? Quellenart.Nas : Quellenart.Lokal,
-        Rang = i,
+        Rang = i + 1,
         Pfad = p
     })
     .ToList();

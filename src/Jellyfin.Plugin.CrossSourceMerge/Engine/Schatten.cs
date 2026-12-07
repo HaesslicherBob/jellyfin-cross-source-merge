@@ -159,10 +159,30 @@ public static class Schatten
     }
 
     /// <summary>
+    /// Smallest size of a readable placeholder. An empty container (no
+    /// single frame written) stays far below it.
+    /// </summary>
+    public const long Mindestgroesse = 512;
+
+    /// <summary>Is the file a usable placeholder (not an empty container)?</summary>
+    public static bool Brauchbar(string pfad)
+    {
+        try
+        {
+            var info = new FileInfo(pfad);
+            return info.Exists && info.Length >= Mindestgroesse;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Placeholder for a title that was never there. It carries the same
-    /// extension, the same resolution and the same runtime as the original,
-    /// so that Jellyfin sees the same entry and does not rescan the library.
-    /// Content: black image, silent audio track.
+    /// container, the same codecs, the same resolution and the same number
+    /// of audio tracks as the original - only short, with a black image.
+    /// Jellyfin therefore sees the same entry whether the NAS is on or off.
     /// </summary>
     public static bool AttrappeAnlegen(
         string ziel,
@@ -178,6 +198,32 @@ public static class Schatten
             return false;
         }
 
+        var werte = zustand.ManifestWerte(istSerie ? "series" : "movie", werkSchluessel);
+
+        if (Bauen(ziel, werte, ffmpeg, log))
+        {
+            return true;
+        }
+
+        // The recorded codec is not available in this ffmpeg build (e.g. no
+        // AV1 encoder). h264/aac always works.
+        if (!string.Equals(werte.Videocodec, "h264", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(werte.Audiocodec, "aac", StringComparison.OrdinalIgnoreCase))
+        {
+            log.LogWarning(
+                "Placeholder for {Ziel}: {Videocodec}/{Audiocodec} not encodable, falling back to h264/aac",
+                ziel,
+                werte.Videocodec,
+                werte.Audiocodec);
+
+            return Bauen(ziel, werte with { Videocodec = "h264", Audiocodec = "aac" }, ffmpeg, log);
+        }
+
+        return false;
+    }
+
+    private static bool Bauen(string ziel, Attrappenwerte werte, string ffmpeg, ILogger log)
+    {
         try
         {
             var ordner = Path.GetDirectoryName(ziel);
@@ -186,20 +232,36 @@ public static class Schatten
                 Directory.CreateDirectory(ordner);
             }
 
-            var (dauer, breite, hoehe) = zustand.ManifestWerte(istSerie ? "series" : "movie", werkSchluessel);
+            var spuren = Math.Clamp(werte.Audiospuren, 1, 8);
+            var kanaele = Math.Clamp(werte.Kanaele, 1, 8);
 
-            var argumente = string.Join(' ', new[]
+            var argumente = new List<string>
             {
                 "-y", "-nostdin", "-loglevel", "error",
-                "-f", "lavfi", "-i", $"color=c=black:s={breite}x{hoehe}:r=24",
-                "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                "-t", dauer.ToString(CultureInfo.InvariantCulture),
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "51", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "32k", "-shortest",
+                "-f", "lavfi", "-i", $"color=c=black:s={werte.Breite}x{werte.Hoehe}:r=24"
+            };
+
+            for (var i = 0; i < spuren; i++)
+            {
+                argumente.AddRange(new[] { "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo" });
+            }
+
+            argumente.AddRange(new[] { "-map", "0:v:0" });
+            for (var i = 0; i < spuren; i++)
+            {
+                argumente.AddRange(new[] { "-map", (i + 1) + ":a:0" });
+            }
+
+            argumente.AddRange(VideoSchalter(werte.Videocodec));
+            argumente.AddRange(new[]
+            {
+                "-c:a", Audioencoder(werte.Audiocodec),
+                "-b:a", "64k", "-ac", kanaele.ToString(CultureInfo.InvariantCulture), "-ar", "48000",
+                "-t", werte.Dauer.ToString(CultureInfo.InvariantCulture),
                 Quote(ziel)
             });
 
-            using var prozess = Process.Start(new ProcessStartInfo(ffmpeg, argumente)
+            using var prozess = Process.Start(new ProcessStartInfo(ffmpeg, string.Join(' ', argumente))
             {
                 RedirectStandardError = true,
                 RedirectStandardOutput = true,
@@ -213,18 +275,92 @@ public static class Schatten
 
             var fehler = prozess.StandardError.ReadToEnd();
             prozess.WaitForExit();
-            if (prozess.ExitCode != 0 || !File.Exists(ziel))
+
+            if (prozess.ExitCode != 0 || !Brauchbar(ziel))
             {
                 log.LogWarning("Placeholder for {Ziel} failed: {Fehler}", ziel, fehler.Trim());
                 return false;
             }
 
+            log.LogInformation(
+                "Placeholder {Ziel}: {Breite}x{Hoehe} {Videocodec}/{Audiocodec} {Spuren} audio, {Dauer}s",
+                ziel,
+                werte.Breite,
+                werte.Hoehe,
+                werte.Videocodec,
+                werte.Audiocodec,
+                spuren,
+                werte.Dauer);
+
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                       or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             log.LogWarning("Placeholder for {Ziel} not created: {Fehler}", ziel, ex.Message);
             return false;
+        }
+    }
+
+    /// <summary>ffmpeg switches for a video codec - the same codec as the source.</summary>
+    private static IEnumerable<string> VideoSchalter(string? codec)
+    {
+        switch ((codec ?? string.Empty).ToLowerInvariant())
+        {
+            case "hevc":
+            case "h265":
+                return new[] { "-c:v", "libx265", "-preset", "ultrafast", "-crf", "51", "-pix_fmt", "yuv420p" };
+            case "av1":
+                return new[] { "-c:v", "libsvtav1", "-preset", "13", "-crf", "63", "-pix_fmt", "yuv420p" };
+            case "vp9":
+                return new[] { "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "63", "-deadline", "realtime", "-cpu-used", "8" };
+            case "vp8":
+                return new[] { "-c:v", "libvpx", "-b:v", "0", "-crf", "63", "-deadline", "realtime", "-cpu-used", "8" };
+            case "mpeg4":
+                return new[] { "-c:v", "mpeg4", "-q:v", "31", "-pix_fmt", "yuv420p" };
+            case "mpeg2video":
+                return new[] { "-c:v", "mpeg2video", "-q:v", "31", "-pix_fmt", "yuv420p" };
+            case "mpeg1video":
+                return new[] { "-c:v", "mpeg1video", "-q:v", "31", "-pix_fmt", "yuv420p" };
+            case "flv1":
+                return new[] { "-c:v", "flv", "-q:v", "31", "-pix_fmt", "yuv420p" };
+            default:
+                return new[] { "-c:v", "libx264", "-preset", "ultrafast", "-crf", "51", "-pix_fmt", "yuv420p" };
+        }
+    }
+
+    /// <summary>Audio encoder with the same codec as the source where possible.</summary>
+    private static string Audioencoder(string? codec)
+    {
+        switch ((codec ?? string.Empty).ToLowerInvariant())
+        {
+            case "ac3":
+                return "ac3";
+            case "eac3":
+                return "eac3";
+            case "mp3":
+                return "libmp3lame";
+            case "mp2":
+                return "mp2";
+            case "flac":
+                return "flac";
+            case "opus":
+                return "libopus";
+            case "vorbis":
+                return "libvorbis";
+            case "alac":
+                return "alac";
+            case "pcm_s16le":
+            case "pcm_s24le":
+                return "pcm_s16le";
+            // dts, truehd and mlp cannot be encoded by every ffmpeg build;
+            // ac3 is the closest that always works.
+            case "dts":
+            case "truehd":
+            case "mlp":
+                return "ac3";
+            default:
+                return "aac";
         }
     }
 

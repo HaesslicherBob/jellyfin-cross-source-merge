@@ -14,7 +14,7 @@ public static class Planen
         IReadOnlySet<string>? nurSchluessel = null)
     {
         var plan = new List<PlanEintrag>();
-        var reihenfolge = quellen.OrderBy(q => q.Rang).ThenBy(q => q.Kennung, StringComparer.Ordinal).ToList();
+        var reihenfolge = quellen.OrderBy(q => q.Rang).ThenBy(q => q.Name, StringComparer.Ordinal).ToList();
 
         foreach (var g in gruppen.Values
             .Where(g => nurSchluessel is null || nurSchluessel.Contains(g.Schluessel))
@@ -24,19 +24,19 @@ public static class Planen
 
             foreach (var q in reihenfolge)
             {
-                if (q.Kennung == g.NotnagelKennung && g.Notnagel is not null && !g.Beitraege.ContainsKey(q.Kennung))
+                if (q.Name == g.NotnagelQuelle && g.Notnagel is not null && !g.Beitraege.ContainsKey(q.Name))
                 {
                     plan.Add(new PlanEintrag
                     {
-                        Ziel = Path.Combine(ordner, Dateiname(g.Anzeigename, q.Kennung, 0, g.Notnagel.Datei!)),
+                        Ziel = Path.Combine(ordner, Dateiname(g.Anzeigename, q, 0, g.Notnagel.Datei!)),
                         Quelle = g.Notnagel.Datei,
-                        Kennung = q.Kennung,
+                        Kennung = q.Anzeige,
                         WerkKennung = g.Schluessel
                     });
                     continue;
                 }
 
-                if (!g.Beitraege.TryGetValue(q.Kennung, out var beitrag))
+                if (!g.Beitraege.TryGetValue(q.Name, out var beitrag))
                 {
                     continue;
                 }
@@ -51,9 +51,9 @@ public static class Planen
                 {
                     plan.Add(new PlanEintrag
                     {
-                        Ziel = Path.Combine(ordner, Dateiname(g.Anzeigename, q.Kennung, alle.Count > 1 ? nr : 0, datei)),
+                        Ziel = Path.Combine(ordner, Dateiname(g.Anzeigename, q, alle.Count > 1 ? nr : 0, datei)),
                         Quelle = datei,
-                        Kennung = q.Kennung,
+                        Kennung = q.Anzeige,
                         WerkKennung = g.Schluessel
                     });
                     nr++;
@@ -75,7 +75,7 @@ public static class Planen
         bool folgenErfinden = false)
     {
         var plan = new List<PlanEintrag>();
-        var reihenfolge = quellen.OrderBy(q => q.Rang).ThenBy(q => q.Kennung, StringComparer.Ordinal).ToList();
+        var reihenfolge = quellen.OrderBy(q => q.Rang).ThenBy(q => q.Name, StringComparer.Ordinal).ToList();
 
         foreach (var g in gruppen.Values
             .Where(g => nurSchluessel is null || nurSchluessel.Contains(g.Schluessel))
@@ -125,22 +125,22 @@ public static class Planen
                 var staffel = $"Season {fach.Staffel:D2}";
                 foreach (var q in reihenfolge)
                 {
-                    if (!jeQuelle.TryGetValue(q.Kennung, out var datei))
+                    if (!jeQuelle.TryGetValue(q.Name, out var datei))
                     {
                         continue;
                     }
 
                     // Each episode has exactly one file here (dateien[0]), so
-                    // there is nothing to count - and no rank in the name: the
-                    // tag already distinguishes the sources.
+                    // there is nothing to count. The priority stands in front of
+                    // the tag - two sources may carry the same tag.
                     var folgentag = $"S{fach.Staffel:D2}E{fach.Folge:D2}";
                     var endung = Path.GetExtension(datei).ToLowerInvariant();
-                    var name = $"{g.Anzeigename} - {folgentag} - {q.Kennung}{endung}";
+                    var name = $"{g.Anzeigename} - {folgentag} - {q.Anzeige}{endung}";
                     plan.Add(new PlanEintrag
                     {
                         Ziel = Path.Combine(ordner, staffel, name),
                         Quelle = datei,
-                        Kennung = q.Kennung,
+                        Kennung = q.Anzeige,
                         WerkKennung = g.Schluessel,
                         IstSerie = true,
                         Staffel = fach.Staffel,
@@ -154,22 +154,21 @@ public static class Planen
     }
 
     /// <summary>
-    /// File name of a movie version: "Titel (Jahr) [id] - 3 NAS 1.mkv", with only
-    /// one version of this source without a number: "... - 3 NAS.mkv". The tag
-    /// stays unchanged (no "3 NAS2"), the number sits at the end and counts
-    /// the files that the same source has for this title (different
-    /// qualities), starting at 1. 0 means: do not count.
-    /// The rank no longer appears in any file name - it only orders the
-    /// sources (order in the plan, and whose title provides the folder name);
-    /// in the name it did not distinguish anything the tag does not already say.
+    /// File name of a movie version: "Titel (Jahr) [id] - 5 NAS 1.mkv", with
+    /// only one version of this source without a number: "... - 5 NAS.mkv".
+    /// The priority stands IN FRONT OF the tag - it is what keeps two sources
+    /// with the same tag apart, and its position is part of the file name
+    /// format. The number sits at the end and counts the files that the same
+    /// source has for this title (different qualities), starting at 1.
+    /// 0 means: do not count.
     /// Note: no additional " - " before the number, Jellyfin splits at the
     /// last " - " - otherwise every source would become a separate movie.
     /// </summary>
-    private static string Dateiname(string anzeige, string kennung, int nummer, string quelldatei)
+    private static string Dateiname(string anzeige, Quelle quelle, int nummer, string quelldatei)
     {
         var endung = Path.GetExtension(quelldatei).ToLowerInvariant();
         return nummer > 0
-            ? $"{anzeige} - {kennung} {nummer}{endung}"
-            : $"{anzeige} - {kennung}{endung}";
+            ? $"{anzeige} - {quelle.Anzeige} {nummer}{endung}"
+            : $"{anzeige} - {quelle.Anzeige}{endung}";
     }
 }

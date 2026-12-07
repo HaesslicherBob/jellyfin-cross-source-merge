@@ -21,7 +21,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         // Lift the source list to the new model (one row = one folder).
         // The change is in the running object immediately; it is written
         // with the next save of the configuration page.
-        Engine.Umzug.Anwenden(Configuration);
+        Engine.Umzug.Anwenden(Configuration.Quellen, Configuration.Kategorien);
     }
 
     /// <summary>Gets the running plugin instance.</summary>

@@ -176,13 +176,13 @@ public static class Bestand
                     continue;
                 }
 
-                zustand.Zuordnungen.TryGetValue(name, out var hand);
+                var hand = Zustand.Hand(zustand.Zuordnungen, pfad);
                 var lesen = Lesen(name);
 
                 var zeile = new Zeile
                 {
                     Art = art,
-                    Quelle = q.Kennung,
+                    Quelle = string.IsNullOrWhiteSpace(q.Name) ? q.Kennung : q.Name,
                     Pfad = pfad,
                     Ordner = name,
                     Datei = serie ? null : medium,
@@ -247,8 +247,9 @@ public static class Bestand
                     zeile.Kategorien.AddRange(amWerk);
                 }
 
+                var quellenName = string.IsNullOrWhiteSpace(q.Name) ? q.Kennung : q.Name;
                 if (zeile.Kategorien.Count == 0
-                    && zustand.Kategorien.TryGetValue((q.Kennung + "|" + name).ToLowerInvariant(), out var amOrdner))
+                    && zustand.Kategorien.TryGetValue((quellenName + "|" + name).ToLowerInvariant(), out var amOrdner))
                 {
                     zeile.Kategorien.AddRange(amOrdner);
                 }

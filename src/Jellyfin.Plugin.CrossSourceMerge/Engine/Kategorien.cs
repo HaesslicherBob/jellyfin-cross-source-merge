@@ -97,11 +97,11 @@ public static class Kategorien
 
             if (namen.Count == 0)
             {
-                foreach (var (kennung, beitrag) in g.Beitraege)
+                foreach (var (quelle, beitrag) in g.Beitraege)
                 {
                     foreach (var ordner in new[] { beitrag.Ordner, beitrag.Wurzel }.Where(o => !string.IsNullOrWhiteSpace(o)))
                     {
-                        var k = kennung + "|" + ordner;
+                        var k = quelle + "|" + ordner;
                         if (zustand.Kategorien.TryGetValue(k.ToLowerInvariant(), out var ueber))
                         {
                             namen.UnionWith(ueber);
@@ -120,13 +120,12 @@ public static class Kategorien
             {
                 // Before the default category of the type, the category that
                 // hangs on the source applies: one row per folder, so one
-                // default per folder.
-                // The same tag may stand for movies and series; here only what
-                // fits the running media type counts.
+                // default per folder. Keyed by the unique source name - the tag
+                // may stand for several sources now.
                 var ausQuelle = (quellen ?? Array.Empty<QuelleKonfig>())
                     .Where(q => !string.IsNullOrWhiteSpace(q.StandardKategorie))
                     .Where(q => Art(cfg, q.StandardKategorie) is not { } a || a == istSerie)
-                    .GroupBy(q => q.Kennung, StringComparer.Ordinal)
+                    .GroupBy(q => string.IsNullOrWhiteSpace(q.Name) ? q.Kennung : q.Name, StringComparer.Ordinal)
                     .ToDictionary(g2 => g2.Key, g2 => g2.First(), StringComparer.Ordinal);
 
                 var gewaehlt = g.Beitraege.Keys

@@ -16,14 +16,29 @@ public enum Quellenart
 /// <summary>A source folder as it appears in the configuration.</summary>
 public sealed class Quelle
 {
-    /// <summary>Display tag, ends up in the file name ('1 Lokal').</summary>
+    /// <summary>
+    /// Unique name of the source - the key for mapping, state and colour.
+    /// It never appears in a file name ('NAS Filme').
+    /// </summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Tag in the file name ('NAS'). May repeat per media kind.</summary>
     public string Kennung { get; set; } = string.Empty;
 
     /// <summary>Type of the source.</summary>
     public Quellenart Art { get; set; } = Quellenart.Lokal;
 
-    /// <summary>Lower = more important. Determines display name and file order.</summary>
+    /// <summary>
+    /// Priority: lower = more important. Orders the sources and stands in the
+    /// file name in front of the tag ('5 NAS'); that is what keeps two sources
+    /// with the same tag apart.
+    /// </summary>
     public int Rang { get; set; } = 50;
+
+    /// <summary>Suffix of the file name: '5 NAS'.</summary>
+    public string Anzeige => string.IsNullOrWhiteSpace(Kennung)
+        ? Rang.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        : Rang.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + Kennung;
 
     /// <summary>Folder of the source for this media type.</summary>
     public string Pfad { get; set; } = string.Empty;
@@ -31,22 +46,14 @@ public sealed class Quelle
     /// <summary>Entries of this source remain in place when it is missing.</summary>
     public bool Schatten { get; set; }
 
-    /// <summary>Is the folder reachable at all?</summary>
+    /// <summary>
+    /// Is the folder reachable at all? Bounded: a dead NFS mount blocks
+    /// Directory.Exists for 30-60 s, and the inventory asks this once per
+    /// source and run. Schatten.Erreichbar limits the wait to 8 s.
+    /// </summary>
+    // The flag 'Schatten' shadows the class name, so the type is spelled out.
     public bool Erreichbar()
-    {
-        try
-        {
-            return Directory.Exists(Pfad);
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+        => global::Jellyfin.Plugin.CrossSourceMerge.Engine.Schatten.Erreichbar(Pfad);
 }
 
 /// <summary>What a source contributes to a group.</summary>
@@ -106,7 +113,7 @@ public sealed class Gruppe
     public Quellenbeitrag? Notnagel { get; set; }
 
     /// <summary>Tag of the fallback source.</summary>
-    public string NotnagelKennung { get; set; } = string.Empty;
+    public string NotnagelQuelle { get; set; } = string.Empty;
 }
 
 /// <summary>One entry in the target tree: what links where.</summary>
@@ -199,13 +206,28 @@ public sealed class Laufbericht
 /// <summary>A source folder in the configuration.</summary>
 public class QuelleKonfig
 {
-    /// <summary>Gets or sets the display tag in the file name ('1 Lokal', '3 NAS').</summary>
+    /// <summary>
+    /// Gets or sets the unique name of the source ('NAS Filme', 'NAS Serien').
+    /// It is the key for mapping, state and colour and never appears in a
+    /// file name. Empty in configurations from before 0.0.5 - the relocation
+    /// fills it from the tag.
+    /// </summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the tag in the file name ('NAS'). It may be used more than
+    /// once per media kind - the priority keeps the names apart.
+    /// </summary>
     public string Kennung { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the type of the source.</summary>
     public Quellenart Art { get; set; } = Quellenart.Lokal;
 
-    /// <summary>Gets or sets the rank. Lower = more important.</summary>
+    /// <summary>
+    /// Gets or sets the priority. Lower = more important, unique per media
+    /// kind; it orders the sources and stands in the file name in front of
+    /// the tag ('5 NAS').
+    /// </summary>
     public int Rang { get; set; } = 50;
 
     /// <summary>

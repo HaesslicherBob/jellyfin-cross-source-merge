@@ -175,8 +175,13 @@ public static class Fremdlauf
                 beendet.Add(pid + ": " + zeile);
                 melden?.Invoke("Foreign merge run terminated: " + pid + " (" + zeile + ")");
             }
-            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
+            // Process.Kill(true) throws AggregateException("Not all processes in
+            // process tree could be terminated") when a descendant belongs to
+            // another user - a leftover root-run script, for example. Cleanup
+            // must not take the whole run down: report it and carry on.
+            catch (Exception ex)
             {
+                melden?.Invoke("Foreign merge run not terminated: " + pid + " (" + zeile + "): " + ex.Message);
             }
         }
 

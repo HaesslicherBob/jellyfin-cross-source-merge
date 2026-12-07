@@ -20,6 +20,7 @@
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Planen.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Anwenden.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/TmdbIndex.cs" />
+    <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/TmdbKatalog.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Zustand.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Schatten.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Kategorien.cs" />
@@ -29,6 +30,7 @@
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Betriebssystem.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Sprache.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Zuordnungsstatus.cs" />
+    <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Umzug.cs" />
   </ItemGroup>
 
   <ItemGroup>
