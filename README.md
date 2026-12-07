@@ -16,7 +16,7 @@ The plugin is self-contained: no Python, no helper script, no extra file to keep
 in sync. The only thing to configure is **directories**.
 
 > **Alpha.** Version 0.0.1 was the first public release; the current line is
-> 0.0.13 (mapping resolution, the ignore list, stable names). The core works — it
+> 0.0.14 (mapping resolution, the ignore list, stable names, safer cleanup). The core works — it
 > runs daily on a production server — but the API, the configuration file and the
 > settings page may still change. Read the notes at the end before pointing it at
 > a library you care about.
