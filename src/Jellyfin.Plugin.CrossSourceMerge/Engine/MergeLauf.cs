@@ -270,7 +270,10 @@ public sealed class MergeLauf
             {
                 try
                 {
-                    zustand.Speichern();
+                    // The run took long: the mapping page may have saved
+                    // meanwhile. Only the run's own changes go onto the file,
+                    // and where both touched an entry the user's choice stays.
+                    zustand.Speichern(andereHabenVorrang: true);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
