@@ -15,10 +15,11 @@ disk or is only a stream link.
 The plugin is self-contained: no Python, no helper script, no extra file to keep
 in sync. The only thing to configure is **directories**.
 
-> **Alpha.** Version 0.0.1 is the first public release and a first draft: the
-> core works — it runs daily on a production server — but the API, the
-> configuration file and the settings page may still change. Read the notes at the
-> end before pointing it at a library you care about.
+> **Alpha.** Version 0.0.1 was the first public release; the current line is
+> 0.0.13 (mapping resolution, the ignore list, stable names). The core works — it
+> runs daily on a production server — but the API, the configuration file and the
+> settings page may still change. Read the notes at the end before pointing it at
+> a library you care about.
 
 ## What it does
 
@@ -39,6 +40,10 @@ Nothing happens without you: the task has no schedule, and the first setting is
 
 Two folders, two naming schemes, one entry. The target holds links — the files
 stay exactly where they are, and the source can keep its own layout.
+
+**How it works, in detail:** [docs/how-it-works.md](docs/how-it-works.md)
+describes every stage of a run — scanning, grouping, id resolution, naming,
+writing, cleanup — and the safety rules behind them.
 
 ## What it looks like in Jellyfin
 
@@ -253,7 +258,7 @@ is *standard*, for titles without a mapping of their own.
 
 ## Schedule, manual start, status
 
-`IntervalMinutes` (settings, 0 = off) lets the plugin run on its own interval — a
+`IntervallMinuten` (settings, 0 = off) lets the plugin run on its own interval — a
 systemd timer is not needed. The **Run now** button starts immediately; next to it
 is the state of the last pass, green or red.
 
@@ -263,7 +268,7 @@ shorter than the runtime ("cycle too short"). The status lives in
 
 ### A separate cycle for the source check
 
-`CheckIntervalMinutes` (default 5, 0 = off) is independent of `IntervalMinutes`:
+`PruefIntervallMinuten` (default 5, 0 = off) is independent of `IntervallMinuten`:
 that often the plugin only asks whether the source folders are still there. When
 the answer changes it is noted in the log — and when a source comes back the
 merge runs **immediately** instead of waiting for the next big interval. That is
@@ -290,9 +295,9 @@ two hours.
 ## Backups
 
 Before every writing run the plugin copies the state file to
-`backups/<time>-state.json` (count via `BackupsToKeep`, default 20). The settings
+`backups/<time>-state.json` (count via `SicherungenBehalten`, default 20). The settings
 page shows the list, the size and **restore**; the previous version stays as
-`crosssource-state.json.before-restore`. The state is what gets backed up because
+`crosssource-zustand.json.before-restore`. The state is what gets backed up because
 it is the only thing a run cannot rebuild: chosen names, manual mappings,
 categories.
 
@@ -340,8 +345,10 @@ a title later moves to another source, the folder entry still applies.
 
 The list shows every source folder for which no id is found — one row per source,
 because the same movie can come from three sources with three ids. On top are the
-search field, the kind (movies/series), the state (all/open) and the number of
-rows per page; the column headers sort.
+search field, the kind (movies/series), the state (all/open/ignored) and the number
+of rows per page; the column headers sort. A title counts as mapped when *any*
+source holds an id — the row of the other sources carries the same *Target* then,
+so three folders of one film do not have to be mapped three times.
 
 Per row:
 
@@ -360,6 +367,30 @@ the merge). The number of such folders is shown behind the page indicator.
 Titles the library knows unambiguously by name and year count as mapped and are
 not in the list — they get their *library* mark. If a source stays without an id,
 the target name is the folder name, so that nothing is named wrongly.
+
+### The ignore list
+
+Some folders will never be mapped: junk entries of the stream source, a title you
+do not want in the library, a folder whose id cannot be determined. Instead of
+leaving them in the list forever, mark them.
+
+- tick the rows (**select all** ticks the visible page) and press
+  **Ignore selected**; **Un-ignore selected** takes them off again
+- the row is marked and dimmed, the status filter *ignored* shows exactly the
+  ignored rows — for a second look, to map properly or to take them back
+- ignoring does three things: the next scan **skips** the folder (logged as
+  `Ignore list: "..." skipped`), it no longer counts as open work, and its target
+  folder leaves the merged tree
+- leaving the tree happens on the **next run**, without waiting for the clean-up
+  age limit and **without the *clean up orphaned folders* switch** — that folder
+  was not cleaned up automatically, you decided it. Only the ignored folders move;
+  the mass-move guard still applies, and nothing is deleted: the folder goes to
+  `<target>-alt/`
+- un-ignoring reverses everything: the next run picks the folder up and rebuilds
+  the target tree
+
+The list lives in the state (`Ignoriert`, plus `IgnoriertZiel` — the target folder
+belonging to each entry, so the cleanup knows what to move).
 
 **Merge** starts a run after the mapping, without changing the tab.
 
@@ -423,7 +454,7 @@ the link is neither checked nor deleted, and the dead mount is not touched.
 
 A title that was never there gets a placeholder: black picture and silent audio,
 but with **the same extension, resolution and runtime as the original** (values
-from `crosssource-state.json`, default 1080p/90 minutes). That is the point:
+from `crosssource-zustand.json`, default 1080p/90 minutes). That is the point:
 Jellyfin has to recognise the same entry again. A `.strm` or a short clip in that
 place changes the file, Jellyfin drops the entry and rescans the library — exactly
 what the shadow library is meant to prevent.
@@ -433,6 +464,14 @@ what the shadow library is meant to prevent.
 If a title folder has no NFO, the plugin writes `movie.nfo` or `tvshow.nfo` with
 title, year and TMDB id (switch in the settings). Existing NFO files are left
 alone — they hold images, plot and cast that Jellyfin maintained itself.
+
+Jellyfin's own NFO saver must be **off** for the target library (*Dashboard >
+Libraries > Metadata savers*). A title folder holds one file per source by
+design, so several items share one `movie.nfo`; the saver writes it once per
+item and in parallel, and every second writer fails with *"The process cannot
+access the file ... because it is being used by another process"*. With the
+saver on, a single full scan produces thousands of those errors and leaves
+NFOs in a tree the plugin considers its own.
 
 Title and year of a title come from the manual mapping, else from the Jellyfin
 index, else from the folder name. The chosen display name is kept in the state so
@@ -490,13 +529,20 @@ disappears would mark its titles as orphaned. And what an aborted run half
 created shows up in the list afterwards: that is exactly what it is for.
 
 Automatic cleanup is available too: in the settings, section *Cleanup*, there is
-`CleanupDays` (default 30). Only when *clean up orphaned folders* is on does a run
-remove by itself — and only what is older than the configured number of days.
-Fresh leftovers therefore survive a brief NAS outage.
+`AufraeumenTage` (default 30). Only when *clean up orphaned folders* is on does a run
+move by itself — and only what is older than the configured number of days.
+Fresh leftovers therefore survive a brief NAS outage. A run that would move more
+than `max(20, 10% of the tree)` moves nothing and logs a warning. While a source is
+unreachable the plan is incomplete, so automatic cleanup is suspended for that run.
+
+The ignore list is the exception to all three brakes: a folder you ignored
+yourself leaves the tree on the next run — no age limit, no switch, and also while
+a different source is down. It runs in its own mode (`nurSofort`) that can only
+ever move the ignored folders, never anything else.
 
 ## Taking over an existing state
 
-`crosssource-state.json` sits next to the plugin configuration and holds manual
+`crosssource-zustand.json` sits next to the plugin configuration and holds manual
 mappings (source folder to TMDB id), aliases and the remembered image data. The
 file can be taken over from an earlier solution; it is plain JSON.
 
