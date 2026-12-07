@@ -59,6 +59,14 @@ public sealed class MergeLauf
                 .ToList();
             var tot = Schatten.ToteWurzeln(alleQuellen, _log);
 
+            // Target folders of ignored entries: they may leave at once.
+            var sofort = new HashSet<string>(
+                zustand.Ignoriert
+                    .Where(p => zustand.IgnoriertZiel.ContainsKey(p))
+                    .Select(p => zustand.IgnoriertZiel[p])
+                    .Where(z => !string.IsNullOrWhiteSpace(z)),
+                StringComparer.OrdinalIgnoreCase);
+
             foreach (var istSerie in new[] { false, true })
             {
                 var quellen = Quellen(cfg, istSerie);
@@ -84,13 +92,6 @@ public sealed class MergeLauf
                 // The ignore list is kept by full source path: the same title
                 // may be wanted from one source and not from another.
                 var ignoriert = new HashSet<string>(zustand.Ignoriert, StringComparer.OrdinalIgnoreCase);
-                // Target folders of ignored entries: they may leave at once.
-                var sofort = new HashSet<string>(
-                    zustand.Ignoriert
-                        .Where(p => zustand.IgnoriertZiel.ContainsKey(p))
-                        .Select(p => zustand.IgnoriertZiel[p])
-                        .Where(z => !string.IsNullOrWhiteSpace(z)),
-                    StringComparer.OrdinalIgnoreCase);
                 var gruppen = istSerie
                     ? Scannen.Serien(quellen, index, zusatz, _log, zustand.Zuordnungen, ignoriert)
                     : Scannen.Filme(quellen, index, zusatz, _log, zustand.Zuordnungen, ignoriert);
@@ -198,52 +199,23 @@ public sealed class MergeLauf
                             }
                         }
 
-                        var sollDateien = new HashSet<string>(
-                            plan.Where(p => p.Quelle is not null).Select(p => Path.GetFullPath(p.Ziel)),
-                            StringComparer.Ordinal);
-                        if (soll.Kategorien.TryGetValue(kat.Zielpfad, out var sollKat))
-                        {
-                            sollKat.Ordner.AddRange(sollOrdner);
-                            sollKat.Dateien.AddRange(sollDateien);
-                        }
-                        else
-                        {
-                            soll.Kategorien[kat.Zielpfad] = new Sollkategorie
-                            {
-                                Ordner = sollOrdner.ToList(),
-                                Dateien = sollDateien.ToList()
-                            };
-                        }
+                        var sollDateien = plan
+                            .Where(p => p.Quelle is not null)
+                            .Select(p => Path.GetFullPath(p.Ziel));
 
-                        if (cfg.Aufraeumen && tot.Count == 0)
-                        {
-                            Aufraeumen.Altes(kat.Zielpfad, sollOrdner, sollDateien, cfg.NurPlanen, _log, cfg.AufraeumenTage, sofort);
-                        }
-                        else if (sofort.Count > 0)
-                        {
-                            // Automatic clean-up is off (or a source is missing) -
-                            // but what the user put on the ignore list himself
-                            // still leaves the tree. Only those folders move, so
-                            // an incomplete plan cannot hurt here.
-                            var hinaus = Aufraeumen.Altes(
-                                kat.Zielpfad, sollOrdner, sollDateien, cfg.NurPlanen, _log,
-                                cfg.AufraeumenTage, sofort, nurSofort: true);
-                            if (hinaus > 0)
-                            {
-                                _log.LogInformation(
-                                    "Cross-Source Merge: {Anzahl} ignored folder(s) left {Ziel}",
-                                    hinaus,
-                                    kat.Zielpfad);
-                            }
-                        }
-                        else if (cfg.Aufraeumen)
-                        {
-                            _log.LogInformation(
-                                "Cross-Source Merge: cleanup suspended because {Anzahl} source(s) are missing",
-                                tot.Count);
-                        }
+                        // Only collect here: a series category is planned in
+                        // both passes (films that are really series land in
+                        // it during the film pass). Cleaning up per pass would
+                        // move what the other pass carries - so the clean-up
+                        // runs once below, against the merged expected list.
+                        soll.Hinzufuegen(kat.Zielpfad, sollOrdner, sollDateien);
                     }
                 }
+            }
+
+            if (!cfg.NurPlanen)
+            {
+                Aufraeumen.NachLauf(soll, cfg.Aufraeumen, tot.Count, cfg.AufraeumenTage, sofort, _log);
             }
 
             if (tot.Count > 0)

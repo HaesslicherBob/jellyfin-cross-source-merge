@@ -37,6 +37,25 @@ public sealed class Sollstand
         return new Sollstand();
     }
 
+    /// <summary>
+    /// Adds what one pass planned for a category. Both passes can plan the
+    /// same category (a film that is really a series), so the lists are
+    /// merged without duplicates.
+    /// </summary>
+    public void Hinzufuegen(string zielpfad, IEnumerable<string> ordner, IEnumerable<string> dateien)
+    {
+        if (!Kategorien.TryGetValue(zielpfad, out var kat))
+        {
+            kat = new Sollkategorie();
+            Kategorien[zielpfad] = kat;
+        }
+
+        var o = new HashSet<string>(kat.Ordner, StringComparer.Ordinal);
+        kat.Ordner.AddRange(ordner.Where(o.Add));
+        var d = new HashSet<string>(kat.Dateien, StringComparer.Ordinal);
+        kat.Dateien.AddRange(dateien.Where(d.Add));
+    }
+
     /// <summary>Writes the expected state.</summary>
     public void Speichern(string datei)
     {

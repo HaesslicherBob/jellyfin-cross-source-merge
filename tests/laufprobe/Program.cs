@@ -682,6 +682,90 @@ foreach (var a in args)
     }
 }
 
+// --- Clean-up across both passes -----------------------------------
+{
+    var probe = Path.Combine(Path.GetTempPath(), "csm-nachlauf-" + Guid.NewGuid().ToString("N"));
+    var serienZiel = Path.Combine(probe, "Serien");
+
+    // The film pass plans a film that is really a series into the series
+    // category, the series pass plans the real series. Both must stay.
+    var ausFilmlauf = Path.Combine(serienZiel, "Filmserie (2020)", "Season 01", "Filmserie (2020) S01E01.strm");
+    var ausSerienlauf = Path.Combine(serienZiel, "Echte Serie (2018)", "Season 01", "Echte Serie (2018) S01E01.strm");
+    var verwaist = Path.Combine(serienZiel, "Weg (2001)", "Season 01", "Weg (2001) S01E01.strm");
+    var loseDatei = Path.Combine(serienZiel, "Echte Serie (2018)", "Season 01", "Echte Serie (2018) S01E09.strm");
+    foreach (var f in new[] { ausFilmlauf, ausSerienlauf, verwaist, loseDatei })
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(f)!);
+        File.WriteAllText(f, "x");
+    }
+
+    var soll = new Sollstand();
+    soll.Hinzufuegen(serienZiel, new[] { "Filmserie (2020)" }, new[] { Path.GetFullPath(ausFilmlauf) });
+    soll.Hinzufuegen(serienZiel, new[] { "Echte Serie (2018)" }, new[] { Path.GetFullPath(ausSerienlauf) });
+    soll.Hinzufuegen(serienZiel, new[] { "Echte Serie (2018)" }, new[] { Path.GetFullPath(ausSerienlauf) });
+
+    var leerSofort = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var bewegt = Aufraeumen.NachLauf(soll, true, 0, 0, leerSofort, NullLogger.Instance);
+    var alt = serienZiel + "-alt";
+    var ok = bewegt == 2
+        && File.Exists(ausFilmlauf) && File.Exists(ausSerienlauf)
+        && !File.Exists(verwaist) && Directory.Exists(Path.Combine(alt, "Weg (2001)"))
+        && !File.Exists(loseDatei)
+        && soll.Kategorien[serienZiel].Ordner.Count == 2 && soll.Kategorien[serienZiel].Dateien.Count == 2;
+    Console.WriteLine(ok
+        ? "Clean-up after both passes: both passes' titles stay, orphans move"
+        : $"Clean-up after both passes: FAIL (moved {bewegt})");
+    if (!ok)
+    {
+        fehler++;
+    }
+
+    // A missing source suspends the automatic clean-up entirely.
+    var nichts = Aufraeumen.NachLauf(new Sollstand { Kategorien = { [serienZiel] = new Sollkategorie() } },
+        true, 1, 0, leerSofort, NullLogger.Instance);
+    if (nichts != 0 || !File.Exists(ausFilmlauf))
+    {
+        fehler++;
+        Console.WriteLine("Clean-up with missing source: FAIL");
+    }
+
+    // Guard for files: a planned folder whose files almost all fell out of
+    // the plan is left alone instead of being emptied file by file.
+    var filmZiel = Path.Combine(probe, "Filme");
+    var ordner = Path.Combine(filmZiel, "Sammlung (2000)");
+    Directory.CreateDirectory(ordner);
+    var geplant = Path.Combine(ordner, "Sammlung (2000).strm");
+    File.WriteAllText(geplant, "x");
+    for (var i = 0; i < 25; i++)
+    {
+        File.WriteAllText(Path.Combine(ordner, $"Teil {i:00}.strm"), "x");
+    }
+
+    var gesperrt = Aufraeumen.Altes(
+        filmZiel,
+        new HashSet<string>(new[] { "Sammlung (2000)" }, StringComparer.Ordinal),
+        new HashSet<string>(new[] { Path.GetFullPath(geplant) }, StringComparer.Ordinal),
+        false,
+        NullLogger.Instance);
+    var okGrenze = gesperrt == 0 && Directory.GetFiles(ordner).Length == 26;
+    Console.WriteLine(okGrenze
+        ? "Clean-up guard: 25 orphaned files over the limit, nothing moved"
+        : $"Clean-up guard: FAIL (moved {gesperrt})");
+    if (!okGrenze)
+    {
+        fehler++;
+    }
+
+    try
+    {
+        Directory.Delete(probe, true);
+    }
+    catch
+    {
+        // Leftover in the temp folder is harmless.
+    }
+}
+
 if (quellen.Count == 0)
 {
     Console.WriteLine(fehler == 0 ? "\nAll rules pass." : $"\n{fehler} deviations.");
