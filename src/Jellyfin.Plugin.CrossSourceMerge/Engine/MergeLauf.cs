@@ -589,7 +589,7 @@ public sealed class MergeLauf
                 continue;
             }
 
-            if (katalog.Info(g.TmdbId) is not { } info)
+            if (katalog.Info(g.TmdbId, istSerie) is not { } info)
             {
                 continue;
             }
