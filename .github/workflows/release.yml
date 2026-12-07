@@ -1,32 +1,72 @@
 name: Release
 
+# A new version on main releases itself: when the <Version> in the csproj names a
+# version that has no release yet, this job tags the commit as v<version>, builds the
+# ZIP and publishes the release. A pushed v* tag or a manual run does the same.
+# Nothing happens when the release for that version already exists.
+
 on:
   push:
+    branches: [main]
+    paths:
+      - 'src/Jellyfin.Plugin.CrossSourceMerge/Jellyfin.Plugin.CrossSourceMerge.csproj'
+      - 'build.yaml'
+      - '.github/workflows/release.yml'
     tags: ['v*']
   workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   package:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
 
+      - name: Version
+        id: version
+        run: |
+          VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Jellyfin.Plugin.CrossSourceMerge/Jellyfin.Plugin.CrossSourceMerge.csproj | head -1)
+          if [ -z "$VERSION" ]; then echo "No <Version> in the csproj"; exit 1; fi
+          TAG="v$VERSION"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match the csproj version $VERSION"; exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists already, nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-dotnet@v6
+        if: steps.version.outputs.skip == 'false'
         with:
           dotnet-version: '10.0.x'
 
-      - name: Build
-        run: dotnet build src/Jellyfin.Plugin.CrossSourceMerge/Jellyfin.Plugin.CrossSourceMerge.csproj --configuration Release
+      - name: Build and test
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          dotnet build src/Jellyfin.Plugin.CrossSourceMerge/Jellyfin.Plugin.CrossSourceMerge.csproj --configuration Release
+          dotnet run --project tests/laufprobe --configuration Release
 
       - name: Create ZIP
+        if: steps.version.outputs.skip == 'false'
         run: |
           mkdir -p package
           cp src/Jellyfin.Plugin.CrossSourceMerge/bin/Release/net10.0/Jellyfin.Plugin.CrossSourceMerge.dll package/
-          cd package && zip -r ../cross-source-merge-${GITHUB_REF_NAME#v}.zip . && cd ..
+          cd package && zip -r ../cross-source-merge-${{ steps.version.outputs.version }}.zip . && cd ..
 
       - name: Checksum
+        if: steps.version.outputs.skip == 'false'
         run: |
           md5sum cross-source-merge-*.zip
           echo "### MD5 of the uploaded ZIP" >> $GITHUB_STEP_SUMMARY
@@ -36,7 +76,10 @@ jobs:
           echo "Copy this value into manifest.json before the next update cycle." >> $GITHUB_STEP_SUMMARY
 
       - name: Create release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: cross-source-merge-*.zip
-          generate_release_notes: true
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" \
+            cross-source-merge-${{ steps.version.outputs.version }}.zip \
+            --target "$GITHUB_SHA" \
+            --title "Cross-Source Merge ${{ steps.version.outputs.version }}" \
+            --generate-notes
