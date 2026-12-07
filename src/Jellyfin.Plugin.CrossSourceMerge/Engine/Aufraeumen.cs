@@ -9,6 +9,70 @@ namespace Jellyfin.Plugin.CrossSourceMerge.Engine;
 /// </summary>
 public static class Aufraeumen
 {
+    /// <summary>
+    /// Clean-up after both passes, once per category, against the merged
+    /// expected list. A category that both passes plan (series category with
+    /// films that are really series) would otherwise lose in one pass what
+    /// the other pass carries. Returns: count moved.
+    /// </summary>
+    public static int NachLauf(
+        Sollstand soll,
+        bool aufraeumen,
+        int fehlendeQuellen,
+        int mindestAlterTage,
+        IReadOnlySet<string> sofort,
+        ILogger log)
+    {
+        if (!aufraeumen && sofort.Count == 0)
+        {
+            return 0;
+        }
+
+        if (aufraeumen && fehlendeQuellen > 0 && sofort.Count == 0)
+        {
+            log.LogInformation(
+                "Cross-Source Merge: cleanup suspended because {Anzahl} source(s) are missing",
+                fehlendeQuellen);
+            return 0;
+        }
+
+        var gesamt = 0;
+        foreach (var (ziel, kat) in soll.Kategorien.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            var ordner = new HashSet<string>(kat.Ordner, StringComparer.Ordinal);
+            var dateien = new HashSet<string>(kat.Dateien, StringComparer.Ordinal);
+
+            if (aufraeumen && fehlendeQuellen == 0)
+            {
+                gesamt += Altes(ziel, ordner, dateien, false, log, mindestAlterTage, sofort);
+                continue;
+            }
+
+            // Automatic clean-up is off (or a source is missing) - but what
+            // the user put on the ignore list himself still leaves the tree.
+            // Only those folders move, so an incomplete plan cannot hurt here.
+            var hinaus = Altes(ziel, ordner, dateien, false, log, mindestAlterTage, sofort, nurSofort: true);
+            if (hinaus > 0)
+            {
+                log.LogInformation(
+                    "Cross-Source Merge: {Anzahl} ignored folder(s) left {Ziel}",
+                    hinaus,
+                    ziel);
+            }
+
+            gesamt += hinaus;
+        }
+
+        if (aufraeumen && fehlendeQuellen > 0)
+        {
+            log.LogInformation(
+                "Cross-Source Merge: cleanup suspended because {Anzahl} source(s) are missing",
+                fehlendeQuellen);
+        }
+
+        return gesamt;
+    }
+
     /// <summary>Moves orphaned folders and files. Returns: count.</summary>
     public static int Altes(
         string wurzel,
@@ -118,6 +182,18 @@ public static class Aufraeumen
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            return verschoben;
+        }
+
+        // Same guard as for folders: a plan that lost a source or a
+        // category must not empty the season folders file by file.
+        var grenzeDateien = Math.Max(20, (int)(0.10 * Math.Max(sollDateien.Count, 1)));
+        if (dateien.Count > grenzeDateien)
+        {
+            log.LogWarning(
+                "{Anzahl} files would be orphans (limit {Grenze}) - nothing moved. Please check categories.",
+                dateien.Count,
+                grenzeDateien);
             return verschoben;
         }
 
