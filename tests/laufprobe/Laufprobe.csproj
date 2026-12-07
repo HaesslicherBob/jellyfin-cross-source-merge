@@ -25,6 +25,7 @@
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Schatten.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Kategorien.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Aufraeumen.cs" />
+    <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Sollstand.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/MediaInfo.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Zustandsdatei.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Betriebssystem.cs" />
