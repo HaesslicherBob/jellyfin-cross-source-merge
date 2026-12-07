@@ -15,6 +15,11 @@ namespace Jellyfin.Plugin.CrossSourceMerge.Engine;
 /// release tags, and every new provider renames the same work differently.
 /// One lookup per id is enough - the answer is cached, so the next run makes
 /// no request at all.
+///
+/// Movie and series ids are separate number spaces at TMDB (movie 550 and
+/// tv 550 are different works), and a title depends on the language asked
+/// for. Every cache key and every "missing" mark therefore carries the kind
+/// and the language: "movie|de-DE|550".
 /// </summary>
 public sealed class TmdbKatalog
 {
@@ -52,8 +57,32 @@ public sealed class TmdbKatalog
     /// <summary>Requests actually sent.</summary>
     public int Abfragen => Volatile.Read(ref _abfragen);
 
-    /// <summary>Ids the catalog knows a title for.</summary>
-    public int Anzahl => _eintraege.Count;
+    /// <summary>Ids the catalog knows a title for in its language.</summary>
+    public int Anzahl
+    {
+        get
+        {
+            var praefix = "|" + _sprache + "|";
+            return _eintraege.Keys.Count(k => k.Contains(praefix, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>Cache key for one id of one kind in one language.</summary>
+    public static string Schluessel(string id, bool serie, string sprache)
+        => (serie ? "tv" : "movie") + "|" + sprache + "|" + id;
+
+    // Keys from before kind and language were part of the key were a bare
+    // number - nobody can tell whether a movie or a series title is behind
+    // one, so they are dropped and fetched again once.
+    private static bool GueltigerSchluessel(string schluessel)
+    {
+        var teile = schluessel.Split('|');
+        return teile.Length == 3
+               && (teile[0] == "movie" || teile[0] == "tv")
+               && teile[1].Length > 0
+               && teile[2].Length > 0
+               && teile[2].All(char.IsDigit);
+    }
 
     /// <summary>Reads the cache; a broken file is ignored, not fatal.</summary>
     public static TmdbKatalog Laden(
@@ -71,9 +100,14 @@ public sealed class TmdbKatalog
             if (File.Exists(datei))
             {
                 var inhalt = JsonSerializer.Deserialize<Datei>(File.ReadAllText(datei));
+                var verworfen = 0;
                 foreach (var (id, eintrag) in inhalt?.Eintraege ?? new Dictionary<string, Eintrag>())
                 {
-                    if (!string.IsNullOrWhiteSpace(eintrag?.Titel))
+                    if (!GueltigerSchluessel(id))
+                    {
+                        verworfen++;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(eintrag?.Titel))
                     {
                         eintraege[id] = eintrag!;
                     }
@@ -81,7 +115,22 @@ public sealed class TmdbKatalog
 
                 foreach (var id in inhalt?.Fehlt ?? new List<string>())
                 {
-                    fehlt.Add(id);
+                    if (GueltigerSchluessel(id))
+                    {
+                        fehlt.Add(id);
+                    }
+                    else
+                    {
+                        verworfen++;
+                    }
+                }
+
+                if (verworfen > 0)
+                {
+                    log.LogInformation(
+                        "TMDB cache {Datei}: {Verworfen} entries without kind and language dropped, they are fetched again",
+                        datei,
+                        verworfen);
                 }
             }
         }
@@ -94,10 +143,10 @@ public sealed class TmdbKatalog
     }
 
     /// <summary>Title and year from TMDB, or null when unknown.</summary>
-    public (string Titel, string? Jahr)? Info(string? id)
+    public (string Titel, string? Jahr)? Info(string? id, bool serie)
     {
-        if (id is not null
-            && _eintraege.TryGetValue(id, out var eintrag)
+        if (!string.IsNullOrWhiteSpace(id)
+            && _eintraege.TryGetValue(Schluessel(id.Trim(), serie, _sprache), out var eintrag)
             && !string.IsNullOrWhiteSpace(eintrag.Titel))
         {
             return (eintrag.Titel!, eintrag.Jahr);
@@ -117,9 +166,9 @@ public sealed class TmdbKatalog
             .Where(i => !string.IsNullOrWhiteSpace(i.Id))
             .Select(i => (i.Id.Trim(), i.Serie))
             .Where(i => i.Item1.All(char.IsDigit))
-            .GroupBy(i => i.Item1, StringComparer.Ordinal)
-            .Select(g => (Id: g.Key, Serie: g.First().Serie))
-            .Where(i => !_eintraege.ContainsKey(i.Id) && !_fehlt.Contains(i.Id))
+            .Select(i => (Id: i.Item1, i.Serie, Schluessel: Schluessel(i.Item1, i.Serie, _sprache)))
+            .DistinctBy(i => i.Schluessel, StringComparer.Ordinal)
+            .Where(i => !_eintraege.ContainsKey(i.Schluessel) && !_fehlt.Contains(i.Schluessel))
             .ToList();
 
         if (offen.Count == 0 || string.IsNullOrWhiteSpace(_schluessel) || _schluesselAbgelehnt)
@@ -136,7 +185,7 @@ public sealed class TmdbKatalog
                 await sperre.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
-                    await HolenAsync(eintrag.Id, eintrag.Serie, ct).ConfigureAwait(false);
+                    await HolenAsync(eintrag.Id, eintrag.Serie, eintrag.Schluessel, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
                 {
@@ -185,7 +234,7 @@ public sealed class TmdbKatalog
         }
     }
 
-    private async Task HolenAsync(string id, bool serie, CancellationToken ct)
+    private async Task HolenAsync(string id, bool serie, string schluessel, CancellationToken ct)
     {
         if (_schluesselAbgelehnt)
         {
@@ -206,7 +255,7 @@ public sealed class TmdbKatalog
             {
                 lock (_fehlt)
                 {
-                    _fehlt.Add(id);
+                    _fehlt.Add(schluessel);
                 }
 
                 return;
@@ -240,7 +289,7 @@ public sealed class TmdbKatalog
 
             lock (_eintraege)
             {
-                _eintraege[id] = new Eintrag
+                _eintraege[schluessel] = new Eintrag
                 {
                     Titel = titel!.Trim(),
                     Jahr = JahrAus(daten?.Erscheinungsdatum ?? daten?.ErstesDatum)

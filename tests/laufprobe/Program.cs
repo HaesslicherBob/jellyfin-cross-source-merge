@@ -511,17 +511,71 @@ Pruefe(
 // Cache: written once, read back unchanged - that is what keeps a run free of
 // requests.
 var katalogDatei = Path.Combine(Path.GetTempPath(), "csm-tmdb-" + Guid.NewGuid().ToString("N")[..6] + ".json");
-File.WriteAllText(katalogDatei, "{\"eintraege\":{\"1426964\":{\"titel\":\"Brotherhood: Angstzustand\",\"jahr\":\"2026\"}},\"fehlt\":[\"999999999\"]}");
+File.WriteAllText(katalogDatei, "{\"eintraege\":{\"movie|de-DE|1426964\":{\"titel\":\"Brotherhood: Angstzustand\",\"jahr\":\"2026\"}},\"fehlt\":[\"movie|de-DE|999999999\"]}");
 using (var http = new HttpClient())
 {
     var gelesen = TmdbKatalog.Laden(katalogDatei, http, string.Empty, "de-DE", NullLogger.Instance);
-    var info = gelesen.Info("1426964");
+    var info = gelesen.Info("1426964", serie: false);
     Pruefe("TmdbKatalog reads a title", "Brotherhood: Angstzustand (2026)", info is null ? "null" : $"{info.Value.Titel} ({info.Value.Jahr})");
-    Pruefe("TmdbKatalog knows no other id", "null", gelesen.Info("1") is null ? "null" : "hit");
+    Pruefe("TmdbKatalog knows no other id", "null", gelesen.Info("1", serie: false) is null ? "null" : "hit");
+    Pruefe("TmdbKatalog: a movie title is no series title", "null", gelesen.Info("1426964", serie: true) is null ? "null" : "hit");
     gelesen.Speichern();
     var nochmal = TmdbKatalog.Laden(katalogDatei, http, string.Empty, "de-DE", NullLogger.Instance);
-    var wieder = nochmal.Info("1426964");
+    var wieder = nochmal.Info("1426964", serie: false);
     Pruefe("TmdbKatalog survives a write", "Brotherhood: Angstzustand (2026)", wieder is null ? "null" : $"{wieder.Value.Titel} ({wieder.Value.Jahr})");
+    var englisch = TmdbKatalog.Laden(katalogDatei, http, string.Empty, "en-US", NullLogger.Instance);
+    Pruefe("TmdbKatalog: a German title is no English title", "null", englisch.Info("1426964", serie: false) is null ? "null" : "hit");
+}
+File.Delete(katalogDatei);
+
+// An old cache keyed by the bare number cannot say whether a movie or a
+// series is behind it: it is dropped, not used for both.
+File.WriteAllText(katalogDatei, "{\"eintraege\":{\"550\":{\"titel\":\"Fight Club\",\"jahr\":\"1999\"}},\"fehlt\":[\"551\"]}");
+using (var http = new HttpClient())
+{
+    var alt = TmdbKatalog.Laden(katalogDatei, http, string.Empty, "de-DE", NullLogger.Instance);
+    Pruefe("TmdbKatalog drops old bare-id entries", "0", alt.Anzahl.ToString());
+    Pruefe("TmdbKatalog: old entry is no movie hit", "null", alt.Info("550", serie: false) is null ? "null" : "hit");
+}
+File.Delete(katalogDatei);
+
+// Same number, two works: movie 550 and tv 550 are fetched and kept apart;
+// a missing movie does not hide the series of that number.
+{
+    var attrappe = new TmdbAttrappe(url =>
+    {
+        if (url.Contains("/movie/550?")) return (200, "{\"title\":\"Fight Club\",\"release_date\":\"1999-10-15\"}");
+        if (url.Contains("/tv/550?")) return (200, "{\"name\":\"Eine Serie\",\"first_air_date\":\"2003-01-01\"}");
+        if (url.Contains("/movie/777?")) return (404, "{}");
+        if (url.Contains("/tv/777?")) return (200, "{\"name\":\"Nur Serie\",\"first_air_date\":\"2010-05-05\"}");
+        return (404, "{}");
+    });
+    using var http = new HttpClient(attrappe);
+    var kat = TmdbKatalog.Laden(katalogDatei, http, "schluessel", "de-DE", NullLogger.Instance);
+    kat.AuffuellenAsync(new[] { ("550", false), ("777", false) }, CancellationToken.None).GetAwaiter().GetResult();
+    kat.AuffuellenAsync(new[] { ("550", true), ("777", true) }, CancellationToken.None).GetAwaiter().GetResult();
+    Pruefe("TmdbKatalog: movie and tv of one id are both asked", "4", kat.Abfragen.ToString());
+    var film = kat.Info("550", serie: false);
+    var serie = kat.Info("550", serie: true);
+    Pruefe("TmdbKatalog: movie 550", "Fight Club (1999)", film is null ? "null" : $"{film.Value.Titel} ({film.Value.Jahr})");
+    Pruefe("TmdbKatalog: tv 550", "Eine Serie (2003)", serie is null ? "null" : $"{serie.Value.Titel} ({serie.Value.Jahr})");
+    Pruefe("TmdbKatalog: missing movie leaves no title", "null", kat.Info("777", serie: false) is null ? "null" : "hit");
+    var nurSerie = kat.Info("777", serie: true);
+    Pruefe("TmdbKatalog: missing movie does not block the series", "Nur Serie (2010)", nurSerie is null ? "null" : $"{nurSerie.Value.Titel} ({nurSerie.Value.Jahr})");
+    kat.Speichern();
+
+    // Next run: everything is cached per kind, no request at all.
+    var zweiter = TmdbKatalog.Laden(katalogDatei, http, "schluessel", "de-DE", NullLogger.Instance);
+    zweiter.AuffuellenAsync(new[] { ("550", false), ("777", false), ("550", true), ("777", true) }, CancellationToken.None).GetAwaiter().GetResult();
+    Pruefe("TmdbKatalog: second run sends no request", "0", zweiter.Abfragen.ToString());
+    var serieWieder = zweiter.Info("550", serie: true);
+    Pruefe("TmdbKatalog: tv 550 survives a write", "Eine Serie (2003)", serieWieder is null ? "null" : $"{serieWieder.Value.Titel} ({serieWieder.Value.Jahr})");
+
+    // Another language is another title: asked again, not taken from de-DE.
+    var anders = TmdbKatalog.Laden(katalogDatei, http, "schluessel", "en-US", NullLogger.Instance);
+    anders.AuffuellenAsync(new[] { ("550", false) }, CancellationToken.None).GetAwaiter().GetResult();
+    Pruefe("TmdbKatalog: another language is asked again", "1", anders.Abfragen.ToString());
+    Pruefe("TmdbKatalog: request carries the language", "True", attrappe.Urls.Any(u => u.Contains("/movie/550?") && u.Contains("language=en-US")).ToString());
 }
 File.Delete(katalogDatei);
 
@@ -766,3 +820,24 @@ foreach (var d in doppelt.Take(5))
 
 Console.WriteLine(fehler == 0 ? "\nAll green." : $"\n{fehler} deviations.");
 return fehler == 0 ? 0 : 1;
+
+/// <summary>Answers TMDB requests from a table instead of the network.</summary>
+sealed class TmdbAttrappe(Func<string, (int Status, string Json)> antwort) : HttpMessageHandler
+{
+    public List<string> Urls { get; } = new();
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var url = request.RequestUri!.ToString();
+        lock (Urls)
+        {
+            Urls.Add(url);
+        }
+
+        var (status, json) = antwort(url);
+        return Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)status)
+        {
+            Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+        });
+    }
+}
