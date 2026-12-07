@@ -50,12 +50,13 @@ appears.
 
 ## 5. Tag and upload
 
-```
-git tag -a v<version> -m "Cross-Source Merge <version>"
-git push origin main --tags
-```
+Merging the version bump into `main` is enough: `.github/workflows/release.yml`
+sees a csproj version without a release, tags that commit as `v<version>`, builds
+and tests, and publishes the release with the ZIP. A manually pushed tag
+(`git tag -a v<version> ... && git push origin v<version>`) or a manual run of the
+workflow does the same; a version that already has a release is skipped.
 
-The workflow `.github/workflows/release.yml` builds its own ZIP on the tag and
+The workflow `.github/workflows/release.yml` builds its own ZIP and
 publishes it with the release, so the asset users download is the one CI built -
 not the one from step 3. Its MD5 differs from a local build (the build path ends
 up in the assembly), therefore:
