@@ -1,37 +1,53 @@
 [
-    {
-        "guid": "6f1c8b52-7d43-4a6e-9c31-2b5e0d7a4f18",
-        "name": "Cross-Source Merge",
-        "description": "Merges movies and series from several source folders into one library tree using symbolic links.",
-        "overview": "Several source folders, one library: the plugin reads the sources, groups them by TMDB id, title and year and creates one folder per title holding one link per source.",
-        "owner": "HaesslicherBob",
-        "category": "General",
-        "imageUrl": "",
-        "versions": [
-            {
-                "version": "0.0.3",
-                "changelog": "A film that is really a series can now be turned into one right in the mapping dialog: a switch on the film row searches TMDB for the series, maps the title into the series namespace and files it into the series tree in the same step. Film folders carry no episode numbers, so the merge makes one episode per file (S01E01) and writes the series folder with its season and tvshow.nfo. Without the switch nothing changes.",
-                "targetAbi": "12.4.0.0",
-                "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.3/cross-source-merge-0.0.3.zip",
-                "checksum": "9be273428a15f556090e81796fe42255",
-                "timestamp": "2026-11-23T00:50:00Z"
-            },
-            {
-                "version": "0.0.2",
-                "changelog": "Configuration page fixed: a doubled comment end dropped the whole palette, so the page fell back to inherited grey and the marks turned invisible. Text colours are defined now. Mapped means an id is there - titles that exist only in a source no longer sit in \"without mapping\" for good, and a missing library title shows as its own mark. German leftovers are translated (Target tree, Backups, Work list, Detection, Writing, Search, Status, Target path).",
-                "targetAbi": "12.4.0.0",
-                "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.2/cross-source-merge-0.0.2.zip",
-                "checksum": "749721ff0f5373c9097bd91a03642ce3",
-                "timestamp": "2026-11-23T00:25:00Z"
-            },
-            {
-                "version": "0.0.1",
-                "changelog": "First public alpha. Movies and series from several source folders are merged into one library tree using symbolic links; sources are tagged (1 Local, 2 Stream, 3 NAS) and duplicates of the same source are numbered. Categories are their own libraries, missing sources stay visible as a shadow library with placeholders, orphaned targets can be cleaned up. User interface and documentation are in English.",
-                "targetAbi": "12.4.0.0",
-                "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.1/cross-source-merge-0.0.1.zip",
-                "checksum": "4edbad09e9dadb878fa4aee8ed10ff9e",
-                "timestamp": "2026-11-22T21:53:00Z"
-            }
-        ]
-    }
+  {
+    "guid": "6f1c8b52-7d43-4a6e-9c31-2b5e0d7a4f18",
+    "name": "Cross-Source Merge",
+    "description": "Merges movies and series from several source folders into one library tree using symbolic links.",
+    "overview": "Several source folders, one library: the plugin reads the sources, groups them by TMDB id, title and year and creates one folder per title holding one link per source.",
+    "owner": "HaesslicherBob",
+    "category": "General",
+    "imageUrl": "",
+    "versions": [
+      {
+        "version": "0.0.13",
+        "changelog": "Mappings that stick: a manual mapping is found by path, folder name or trailing folder name, so a folder no longer looks mapped to the merge and unmapped to the inventory. New ignore list on the mapping page: tick rows, Ignore selected - the scan skips them, they stop counting as open work, and their target folder leaves the merged tree on the next run, without the age limit and without the cleanup switch (only the ignored folders move, nothing is deleted). Filter 'ignored' shows them again for a second look, Un-ignore rebuilds the tree. The list survives save and load now. Saved names no longer get a second year, four-digit TMDB ids keep the year at the end. New docs/how-it-works.md describes every stage of a run.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.13/cross-source-merge-0.0.13.zip",
+        "checksum": "6221503806198334866df6742178a181",
+        "timestamp": "2026-12-07T22:50:53Z"
+      },
+      {
+        "version": "0.0.6",
+        "changelog": "Ein gespeicherter Name, der das Jahr schon traegt ('Affection (2026) NEU'), bekam das Jahr beim Mergen ein zweites Mal angehaengt ('... NEU (2026) [tmdbid-...]') - Jellyfin zeigte den Titel doppelt. Das Jahr wird jetzt nur ergaenzt, wenn es fehlt; bei vierstelliger TMDB-Nummer wandert es an das Ende, damit Jellyfin es nicht als Jahr liest. Der Zielname bleibt damit bei jedem Lauf gleich.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.6/cross-source-merge-0.0.6.zip",
+        "checksum": "da51e3ff467414d71848be288e444cae",
+        "timestamp": "2026-12-05T00:15:00Z"
+      },
+      {
+        "version": "0.0.3",
+        "changelog": "A film that is really a series can now be turned into one right in the mapping dialog: a switch on the film row searches TMDB for the series, maps the title into the series namespace and files it into the series tree in the same step. Film folders carry no episode numbers, so the merge makes one episode per file (S01E01) and writes the series folder with its season and tvshow.nfo. Without the switch nothing changes.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.3/cross-source-merge-0.0.3.zip",
+        "checksum": "9be273428a15f556090e81796fe42255",
+        "timestamp": "2026-11-23T00:50:00Z"
+      },
+      {
+        "version": "0.0.2",
+        "changelog": "Configuration page fixed: a doubled comment end dropped the whole palette, so the page fell back to inherited grey and the marks turned invisible. Text colours are defined now. Mapped means an id is there - titles that exist only in a source no longer sit in \"without mapping\" for good, and a missing library title shows as its own mark. German leftovers are translated (Target tree, Backups, Work list, Detection, Writing, Search, Status, Target path).",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.2/cross-source-merge-0.0.2.zip",
+        "checksum": "749721ff0f5373c9097bd91a03642ce3",
+        "timestamp": "2026-11-23T00:25:00Z"
+      },
+      {
+        "version": "0.0.1",
+        "changelog": "First public alpha. Movies and series from several source folders are merged into one library tree using symbolic links; sources are tagged (1 Local, 2 Stream, 3 NAS) and duplicates of the same source are numbered. Categories are their own libraries, missing sources stay visible as a shadow library with placeholders, orphaned targets can be cleaned up. User interface and documentation are in English.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.1/cross-source-merge-0.0.1.zip",
+        "checksum": "4edbad09e9dadb878fa4aee8ed10ff9e",
+        "timestamp": "2026-11-22T21:53:00Z"
+      }
+    ]
+  }
 ]
