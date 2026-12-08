@@ -15,6 +15,9 @@ namespace Jellyfin.Plugin.CrossSourceMerge.Api;
 [Route("Plugins/CrossSourceMerge")]
 public class AufraeumenController : ControllerBase
 {
+    private static readonly object Sperre = new();
+    private static (string Stand, List<Aufraeumen.AltlastZeile> Zeilen, DateTime Zeit)? _zwischen;
+
     private readonly IApplicationPaths _pfade;
     private readonly ILogger<AufraeumenController> _log;
 
@@ -29,17 +32,46 @@ public class AufraeumenController : ControllerBase
 
     /// <summary>Lists the targets without a source.</summary>
     [HttpGet("Aufraeumen")]
-    public ActionResult<object> Liste()
+    public ActionResult<object> Liste([FromQuery] bool erneuern = false)
     {
         var soll = Sollstand.Laden(Solldatei);
-        var (zeilen, gesamt) = Sammeln(soll);
+        var (zeilen, gesamt, gelesen) = Gemerkt(soll, erneuern);
         return Ok(new
         {
             stand = soll.Stand,
             bekannt = soll.Kategorien.Count > 0,
             gesamt,
+            gelesen,
             zeilen
         });
+    }
+
+    /// <summary>
+    /// The list sums up every orphaned folder recursively - slow on a NAS. It
+    /// is kept for a few minutes per expected list; a new run brings a new
+    /// expected list and so a new reading, "Refresh" forces one.
+    /// </summary>
+    private static (List<Aufraeumen.AltlastZeile> Zeilen, int Gesamt, DateTime Gelesen) Gemerkt(Sollstand soll, bool erneuern)
+    {
+        lock (Sperre)
+        {
+            if (!erneuern
+                && _zwischen is { } alt
+                && string.Equals(alt.Stand, soll.Stand, StringComparison.Ordinal)
+                && DateTime.UtcNow - alt.Zeit < TimeSpan.FromMinutes(5))
+            {
+                return (alt.Zeilen, alt.Zeilen.Count, alt.Zeit);
+            }
+        }
+
+        var (zeilen, gesamt) = Sammeln(soll);
+        var jetzt = DateTime.UtcNow;
+        lock (Sperre)
+        {
+            _zwischen = (soll.Stand, zeilen, jetzt);
+        }
+
+        return (zeilen, gesamt, jetzt);
     }
 
     /// <summary>Moves the selected entries, or all of them, to the holding area.</summary>
@@ -52,7 +84,7 @@ public class AufraeumenController : ControllerBase
             return Ok(new { entfernt = 0, fehler = 0, meldung = "No run yet - there is no expected-state list." });
         }
 
-        var (zeilen, _) = Sammeln(soll);
+        var (zeilen, _, _) = Gemerkt(soll, false);
         var gewaehlt = auftrag?.Alle == true
             ? zeilen
             : zeilen.Where(z => (auftrag?.Pfade ?? new List<string>()).Contains(z.Pfad, StringComparer.Ordinal)).ToList();
@@ -65,17 +97,29 @@ public class AufraeumenController : ControllerBase
         var jetzt = DateTime.Now;
         var entfernt = 0;
         var fehler = 0;
+        var weg = new HashSet<string>(StringComparer.Ordinal);
         foreach (var z in gewaehlt)
         {
             if (Aufraeumen.Wegraeumen(z.Kategorie, z.Pfad, jetzt, out var ablage))
             {
                 entfernt++;
+                weg.Add(z.Pfad);
                 _log.LogInformation("Cleaned up: {Pfad} -> {Ablage}", z.Pfad, ablage);
             }
             else
             {
                 fehler++;
                 _log.LogWarning("Cleanup failed: {Pfad}", z.Pfad);
+            }
+        }
+
+        // What was moved leaves the kept list - the tab reloads it right away
+        // and must not wait for another full reading.
+        lock (Sperre)
+        {
+            if (_zwischen is { } alt && string.Equals(alt.Stand, soll.Stand, StringComparison.Ordinal))
+            {
+                _zwischen = (alt.Stand, alt.Zeilen.Where(z => !weg.Contains(z.Pfad)).ToList(), alt.Zeit);
             }
         }
 

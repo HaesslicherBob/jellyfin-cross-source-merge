@@ -289,6 +289,47 @@
         .csm-meldung.bad { color: var(--csm-schlecht); opacity: 1; }
         .csm-meldung:empty { display: none; }
 
+        /* Busy and done states of buttons: a spinner while the request runs,
+           a check or a cross for a moment afterwards. */
+        @keyframes csm-dreh { to { transform: rotate(360deg); } }
+        #CrossSourceMergeConfigPage button.arbeitet::before,
+        .csm-laden::before {
+            content: ''; display: inline-block; width: .8em; height: .8em; margin-right: .4em;
+            vertical-align: -.1em; border: 2px solid currentColor; border-right-color: transparent;
+            border-radius: 50%; animation: csm-dreh .8s linear infinite;
+        }
+        #CrossSourceMergeConfigPage button.arbeitet[disabled] { opacity: .8; cursor: progress; }
+        #CrossSourceMergeConfigPage button.gelungen::after { content: ' \2713'; color: var(--csm-gut); }
+        #CrossSourceMergeConfigPage button.haupt.gelungen::after { color: inherit; }
+        #CrossSourceMergeConfigPage button.misslungen::after { content: ' \2717'; color: var(--csm-schlecht); }
+        .csm-laden { font-size: .8em; opacity: .85; white-space: nowrap; margin-right: .8em; }
+        .csm-laden[hidden] { display: none; }
+        .csm-scanstand { font-size: .75em; opacity: .6; }
+
+        /* The table stays visible while a new page loads, but dimmed and not
+           clickable - otherwise one clicks into rows that are already gone. */
+        .csm-tabelle.laedt tbody { opacity: .4; pointer-events: none; transition: opacity .15s; }
+
+        /* Result per row: right under the buttons that caused it. */
+        .csm-zeilen-meldung { display: block; margin-top: .35em; font-size: .72em; line-height: 1.35; max-width: 12em; }
+        .csm-zeilen-meldung:empty { display: none; }
+
+        /* Short notices at the bottom of the window - visible wherever one
+           has scrolled to. */
+        .csm-toasts {
+            position: fixed; right: 1em; bottom: 1em; z-index: 1000;
+            display: flex; flex-direction: column; gap: .5em; max-width: min(28em, calc(100vw - 2em));
+        }
+        .csm-toast {
+            padding: .65em .9em; border-radius: 6px; font-size: .85em; line-height: 1.4;
+            background: #222; color: #eee; box-shadow: 0 4px 16px rgba(0, 0, 0, .35);
+            border-left: 4px solid var(--csm-akzent);
+            opacity: 0; transform: translateY(.5em); transition: opacity .2s, transform .2s;
+        }
+        .csm-toast.zeigen { opacity: 1; transform: none; }
+        .csm-toast.ok { border-left-color: var(--csm-gut); }
+        .csm-toast.bad { border-left-color: var(--csm-schlecht); }
+
         .csm-hinweiszeile { display: flex; flex-wrap: wrap; gap: .4em; margin: 0 0 1em; }
         .csm-hinweiszeile .csm-marke { white-space: normal; line-height: 1.45; }
         .csm-hinweiszeile:empty { display: none; }
@@ -444,10 +485,10 @@
             <table class="csm-tabelle">
                 <thead>
                 <tr>
-                    <th scope="col" style="width:11em">Zeitpunkt</th>
+                    <th scope="col" style="width:11em">Time</th>
                     <th scope="col" style="width:5em">Size</th>
                     <th scope="col">File</th>
-                    <th scope="col" style="width:8em"><span class="csm-sr">Aktion</span></th>
+                    <th scope="col" style="width:8em"><span class="csm-sr">Action</span></th>
                 </tr>
                 </thead>
                 <tbody id="sicherungenBody"></tbody>
@@ -509,7 +550,8 @@
                     </select>
                 </div>
                 <div class="csm-knoepfe">
-                    <button type="button" class="leise" id="btnNeu" aria-label="Reload the list">Refresh</button>
+                    <button type="button" class="leise" id="btnNeu" aria-label="Read the source folders again"
+                            title="Reads the source folders from disk again - new folders appear after this">Refresh</button>
                     <button type="button" class="leise" id="btnIgnorieren" aria-label="Ignore the selected entries"
                             title="Keep the selected source folders out of the target tree">Ignore selected</button>
                     <button type="button" class="leise" id="btnEntignorieren" aria-label="Take the selected entries off the ignore list"
@@ -520,7 +562,8 @@
 
             <div class="csm-hinweiszeile" id="hinweisLeiste"></div>
             <p class="csm-meldung" id="zuordnungMeldung" role="status" aria-live="polite"></p>
-            <div class="csm-legende" id="legende" aria-label="Farblegende"></div>
+            <p class="csm-hinweiszeile"><span class="csm-laden" id="bestandLaedt" hidden>Loading list ...</span><span class="csm-scanstand" id="bestandStand"></span></p>
+            <div class="csm-legende" id="legende" aria-label="color legend"></div>
 
             <table class="csm-tabelle" id="bestandTabelle">
                 <thead>
@@ -531,7 +574,7 @@
                     <th scope="col" style="width:11em">Title, year</th>
                     <th scope="col" class="sortierbar" data-sort="ziel" aria-sort="none" style="width:24em">Target name<span class="pfeil">&#8597;</span></th>
                     <th scope="col" style="width:22em">Category</th>
-                    <th scope="col" style="width:6.5em"><span class="csm-sr">Aktion</span></th>
+                    <th scope="col" style="width:6.5em"><span class="csm-sr">Action</span></th>
                 </tr>
                 </thead>
                 <tbody id="bestandBody"></tbody>
@@ -597,7 +640,7 @@
                 <tr>
                     <th scope="col" style="width:14%">Name</th>
                     <th scope="col">Target path</th>
-                    <th scope="col" style="width:18%">Muster</th>
+                    <th scope="col" style="width:18%">Patterns</th>
                     <th scope="col" style="width:6em">Series</th>
                     <th scope="col" style="width:6em">Standard</th>
                     <th scope="col" style="width:3em"><span class="csm-sr">Remove</span></th>
@@ -611,7 +654,7 @@
 
         <div class="csm-speicher">
             <button type="button" class="haupt" id="btnSpeichernQuellen">Save</button>
-            <button type="button" class="leise" id="btnVerwerfenQuellen">Verwerfen</button>
+            <button type="button" class="leise" id="btnVerwerfenQuellen">Discard</button>
             <span class="stand" id="standQuellen"></span>
             <p class="csm-meldung" id="quellenMeldung" role="status" aria-live="polite"></p>
         </div>
@@ -640,12 +683,13 @@
 
             <p class="csm-hinweiszeile" id="altStand"></p>
             <p class="csm-meldung" id="altMeldung" role="status" aria-live="polite"></p>
+            <p class="csm-hinweiszeile"><span class="csm-laden" id="altLaedt" hidden>Reading the target tree ...</span></p>
 
             <table class="csm-tabelle" id="altTabelle">
                 <thead>
                 <tr>
                     <th scope="col" style="width:2.6em"><input type="checkbox" id="chkAltAlle" title="Select all" aria-label="Select all" /></th>
-                    <th scope="col" style="width:5em">Art</th>
+                    <th scope="col" style="width:5em">Kind</th>
                     <th scope="col">Name</th>
                     <th scope="col" style="width:20em">Category</th>
                     <th scope="col" style="width:6em">Files</th>
@@ -770,7 +814,7 @@
 
         <div class="csm-speicher">
             <button type="button" class="haupt" id="btnSpeichernEinstellungen">Save</button>
-            <button type="button" class="leise" id="btnVerwerfenEinstellungen">Verwerfen</button>
+            <button type="button" class="leise" id="btnVerwerfenEinstellungen">Discard</button>
             <span class="stand" id="standEinstellungen"></span>
             <p class="csm-meldung" id="einstellungenMeldung" role="status" aria-live="polite"></p>
         </div>
@@ -786,14 +830,95 @@
         var blatt = { art: 'alle', quelle: 'alle', status: 'offen', suche: '', kategorie: '', sort: 'name', richtung: 'auf', seite: 1, groesse: 50, seiten: 1 };
         var laufBeobachtet = false;
         var zeige = { offen: 0, gesamt: 0 };
+        // The title list is reloaded on a tab switch only when something
+        // changed since (save, run, restore) or when it is old.
+        var bestandVeraltet = true;
+        var bestandGeladen = 0;
+        var bestandNr = 0;
 
         function feld(id) { return document.querySelector('#' + id); }
+
+        var meldungUhr = {};
 
         function meldung(id, text, art) {
             var el = feld(id);
             if (!el) { return; }
             el.textContent = text || '';
             el.className = 'csm-meldung' + (art ? ' ' + art : '');
+            // A success notice fades after a while; an error stays until the
+            // next action replaces it.
+            clearTimeout(meldungUhr[id]);
+            if (art === 'ok' && text) {
+                meldungUhr[id] = setTimeout(function () {
+                    if (el.textContent === text) { el.textContent = ''; el.className = 'csm-meldung'; }
+                }, 12000);
+            }
+        }
+
+        // Short notice at the bottom of the window: the message lines sit at
+        // the top of a card and are out of sight in a long list.
+        function toast(text, art) {
+            if (!text) { return; }
+            var seite = feld('CrossSourceMergeConfigPage') || document.body;
+            var box = seite.querySelector('.csm-toasts');
+            if (!box) {
+                box = document.createElement('div');
+                box.className = 'csm-toasts';
+                box.setAttribute('role', 'status');
+                box.setAttribute('aria-live', 'polite');
+                seite.appendChild(box);
+            }
+            var t = document.createElement('div');
+            t.className = 'csm-toast' + (art ? ' ' + art : '');
+            t.textContent = text;
+            box.appendChild(t);
+            while (box.childNodes.length > 4) { box.removeChild(box.firstChild); }
+            setTimeout(function () { t.classList.add('zeigen'); }, 10);
+            setTimeout(function () {
+                t.classList.remove('zeigen');
+                setTimeout(function () { if (t.parentNode) { t.parentNode.removeChild(t); } }, 300);
+            }, art === 'bad' ? 8000 : 4500);
+        }
+
+        // Puts a button into its busy state (spinner, optional text, locked)
+        // and returns the function that ends it: fertig(true) shows a check
+        // for a moment, fertig(false) a cross, fertig() just ends it.
+        function beschaeftigt(knopf, text) {
+            if (!knopf) { return function () {}; }
+            var vorher = knopf.textContent;
+            knopf.disabled = true;
+            knopf.classList.remove('gelungen', 'misslungen');
+            knopf.classList.add('arbeitet');
+            knopf.setAttribute('aria-busy', 'true');
+            if (text) { knopf.textContent = text; }
+            return function (ok) {
+                knopf.classList.remove('arbeitet');
+                knopf.removeAttribute('aria-busy');
+                if (text) { knopf.textContent = vorher; }
+                knopf.disabled = false;
+                if (ok === true || ok === false) {
+                    var klasse = ok ? 'gelungen' : 'misslungen';
+                    knopf.classList.add(klasse);
+                    setTimeout(function () { knopf.classList.remove(klasse); }, 2000);
+                }
+            };
+        }
+
+        // Error text of a failed call. Jellyfin's ApiClient rejects with the
+        // fetch response, not with an XHR - reading responseText always
+        // missed the server's hint and only "failed" was left.
+        function fehlerText(fehler, standard, weiter) {
+            var status = fehler && fehler.status ? ' (HTTP ' + fehler.status + ')' : '';
+            if (fehler && typeof fehler.json === 'function') {
+                var antwort = fehler.bodyUsed || typeof fehler.clone !== 'function' ? fehler : fehler.clone();
+                antwort.json().then(function (j) {
+                    weiter((j && (j.hinweis || j.meldung || j.title)) || (standard + status));
+                }, function () { weiter(standard + status); });
+                return;
+            }
+            var text = '';
+            try { text = JSON.parse(fehler.responseText).hinweis || ''; } catch (e) { /* ignore */ }
+            weiter(text || (standard + status));
         }
 
         function zahl(n) {
@@ -806,7 +931,7 @@
             var ms = Date.now() - new Date(iso).getTime();
             if (isNaN(ms)) { return ''; }
             var min = Math.round(ms / 60000);
-            if (min < 1) { return 'gerade eben'; }
+            if (min < 1) { return 'just now'; }
             if (min < 60) { return min + (min === 1 ? ' minute ago' : ' minutes ago'); }
             var std = Math.round(min / 60);
             if (std < 24) { return std + (std === 1 ? ' hour ago' : ' hours ago'); }
@@ -853,7 +978,7 @@
             document.querySelectorAll('.csm-abschnitt').forEach(function (a) {
                 a.hidden = a.getAttribute('data-tab') !== name;
             });
-            if (name === 'zuordnungen') {
+            if (name === 'zuordnungen' && (bestandVeraltet || Date.now() - bestandGeladen > 5 * 60000)) {
                 bestandLaden(blatt.seite);
             }
             if (name === 'aufraeumen' && !altGeladen) {
@@ -942,7 +1067,7 @@
 
             var art = document.createElement('select');
             art.className = 'q-art';
-            art.setAttribute('aria-label', 'Anbindung');
+            art.setAttribute('aria-label', 'connection type');
             [['Lokal', 'Lokal'], ['Stream', 'Stream'], ['Nas', 'NAS']].forEach(function (p) {
                 var o = document.createElement('option');
                 o.value = p[0]; o.textContent = p[1];
@@ -956,14 +1081,14 @@
             spalte(rang);
 
             var pfadFeld = zeilenEingabe('q-pfad', 'text', '/media/source/movies', q.Pfad || '');
-            pfadFeld.setAttribute('aria-label', 'Quellordner');
+            pfadFeld.setAttribute('aria-label', 'source folder');
             spalte(pfadFeld);
 
             var standard = document.createElement('select');
             standard.className = 'q-standard';
             standard.setAttribute('aria-label', 'default category of this source');
             var leer = document.createElement('option');
-            leer.value = ''; leer.textContent = 'automatisch';
+            leer.value = ''; leer.textContent = 'automatic';
             standard.appendChild(leer);
             (alleKategorien || []).forEach(function (name) {
                 var o = document.createElement('option');
@@ -1016,7 +1141,7 @@
 
             var muster = zeilenEingabe('k-muster', 'text', 'Doku;Dokumentation', k.Muster || '');
             muster.title = 'title or source folder contains one of these words (semicolon separates them)';
-            muster.setAttribute('aria-label', 'Muster');
+            muster.setAttribute('aria-label', 'patterns');
             spalte(muster);
 
             var folgen = document.createElement('input');
@@ -1283,14 +1408,19 @@
             return c;
         }
 
-        function speichern(wo) {
+        function speichern(wo, knopf) {
             var c = sammeln();
             if (c.fehler) {
                 meldung(wo, 'Not saved - ' + c.fehler.join(' · '), 'bad');
+                toast('Not saved - please check the marked rows.', 'bad');
                 return;
             }
             meldung(wo, 'Saving ...');
+            // Locked while saving: a second click would send the same
+            // configuration again.
+            var fertig = beschaeftigt(knopf, 'Saving ...');
             ApiClient.updatePluginConfiguration(pluginId, c).then(function (ergebnis) {
+                fertig(true);
                 // The endpoint answers 204 without content - reading
                 // ergebnis.data here used to abort the call before
                 // "Saved." appeared.
@@ -1298,12 +1428,20 @@
                 if (neu) {
                     konfigurationZeigen(neu);
                 } else {
-                    ApiClient.getPluginConfiguration(pluginId).then(konfigurationZeigen);
+                    ApiClient.getPluginConfiguration(pluginId).then(konfigurationZeigen, function () {
+                        meldung(wo, 'Saved, but the page could not reload the configuration - please reload the page.', 'bad');
+                    });
                 }
                 meldung(wo, 'Saved.', 'ok');
+                toast('Configuration saved.', 'ok');
+                bestandVeraltet = true;
                 statusLaden();
-            }, function () {
-                meldung(wo, 'Saving failed.', 'bad');
+            }, function (f) {
+                fertig(false);
+                fehlerText(f, 'Saving failed', function (text) {
+                    meldung(wo, text, 'bad');
+                    toast(text, 'bad');
+                });
             });
         }
 
@@ -1425,28 +1563,72 @@
                     feld('txtIntervall').value = i;
                 }
                 if (wert(st, 'laeuft', 'Laeuft') && !laufBeobachtet) {
-                    laufBeobachtet = true;
                     beobachten();
                 }
-            }, function () { /* egal */ });
+            }, function () {
+                feld('statusZeit').textContent = 'Status not reachable - is the server running?';
+            });
         }
 
-        function beobachten() {
+        // Polls the status while a run is going - for as long as it takes.
+        // It used to stop silently after 12 minutes, and the bar froze.
+        // seit: when this page started the run; until the server has written
+        // the new run, "not running" still describes the previous one.
+        function beobachten(seit) {
+            if (laufBeobachtet) { return; }
+            laufBeobachtet = true;
             var versuche = 0;
-            var takt = setInterval(function () {
+            var fehlschlaege = 0;
+            var lief = false;
+            function schritt() {
                 versuche++;
                 api('Status').then(function (st) {
+                    fehlschlaege = 0;
                     statusZeigen(st);
-                    if (!wert(st, 'laeuft', 'Laeuft') || versuche > 240) {
-                        clearInterval(takt);
-                        laufBeobachtet = false;
-                        bestandLaden(blatt.seite);
+                    var laeuft = !!wert(st, 'laeuft', 'Laeuft');
+                    if (laeuft) { lief = true; }
+                    var start = wert(st, 'letzterStart', 'LetzterStart');
+                    var nochNichtDa = !laeuft && !lief && seit
+                        && !(start && new Date(start).getTime() >= seit - 60000) && versuche < 5;
+                    if (laeuft || nochNichtDa) {
+                        setTimeout(schritt, laeuft ? 2000 : 1000);
+                        return;
                     }
-                }, function () {
-                    clearInterval(takt);
                     laufBeobachtet = false;
+                    laufFertig(st);
+                }, function () {
+                    fehlschlaege++;
+                    if (fehlschlaege >= 20) {
+                        laufBeobachtet = false;
+                        feld('statusZeit').textContent = 'Status not reachable for a minute - the page stopped asking. Reload it to try again.';
+                        toast('Run status not reachable.', 'bad');
+                        return;
+                    }
+                    feld('statusZeit').textContent = 'Status not reachable - trying again ...';
+                    setTimeout(schritt, 3000);
                 });
-            }, 3000);
+            }
+            setTimeout(schritt, seit ? 800 : 2000);
+        }
+
+        // A run has ended: say how, and refresh everything it changed.
+        function laufFertig(st) {
+            var ergebnis = wert(st, 'ergebnis', 'Ergebnis');
+            var text = wert(st, 'meldung', 'Meldung') || '';
+            if (ergebnis === 'ok') {
+                toast('Run finished' + (text ? ': ' + text : '.'), 'ok');
+            } else if (ergebnis === 'fehler') {
+                toast('Run finished with errors' + (text ? ': ' + text : '.'), 'bad');
+            } else if (ergebnis === 'abgebrochen') {
+                toast('Run was cancelled.', 'bad');
+            }
+            bestandVeraltet = true;
+            altGeladen = false;
+            sicherungenLaden();
+            var liste = feld('pane-zuordnungen');
+            if (liste && !liste.hidden) { bestandLaden(blatt.seite); }
+            var alt = feld('pane-aufraeumen');
+            if (alt && !alt.hidden) { altLaden(); }
         }
 
         function sicherungenLaden() {
@@ -1488,15 +1670,20 @@
                     b.textContent = 'Restore';
                     b.addEventListener('click', function () {
                         if (!window.confirm('Restore the state from "' + name + '"?')) { return; }
-                        b.disabled = true;
+                        var fertig = beschaeftigt(b, 'Restoring ...');
+                        meldung('laufMeldung', 'Restoring "' + name + '" ...');
                         api('Sicherung/Zurueck', null, 'POST', { Name: name }).then(function () {
-                            b.disabled = false;
-                            meldung('laufMeldung', 'Restored.', 'ok');
+                            fertig(true);
+                            meldung('laufMeldung', 'Restored: ' + name, 'ok');
+                            toast('State restored from ' + name + '.', 'ok');
+                            bestandVeraltet = true;
                             statusLaden();
-                            bestandLaden(1);
-                        }, function () {
-                            b.disabled = false;
-                            meldung('laufMeldung', 'Restore failed.', 'bad');
+                        }, function (f) {
+                            fertig(false);
+                            fehlerText(f, 'Restore failed', function (text) {
+                                meldung('laufMeldung', text, 'bad');
+                                toast(text, 'bad');
+                            });
                         });
                     });
                     tdA.appendChild(b);
@@ -1504,7 +1691,11 @@
 
                     koerper.appendChild(tr);
                 });
-            }, function () { /* egal */ });
+            }, function () {
+                var koerper = feld('sicherungenBody');
+                koerper.innerHTML = '';
+                leereZeile(koerper, 4, 'Backups not readable.');
+            });
         }
 
         // ---------- Bestandsliste ----------
@@ -1588,6 +1779,13 @@
         function bestandZeile(z) {
             var tr = document.createElement('tr');
             if (z.fehlt) { tr.className = 'versteckt'; tr.hidden = true; }
+            var zeilenText = null;
+
+            function zeilenMeldung(text, art) {
+                if (!zeilenText) { return; }
+                zeilenText.textContent = text || '';
+                zeilenText.className = 'csm-meldung csm-zeilen-meldung' + (art ? ' ' + art : '');
+            }
 
             function zelle(inhalt, klasse, label) {
                 var td = document.createElement('td');
@@ -1714,7 +1912,7 @@
                 serieFeld = document.createElement('input');
                 serieFeld.type = 'checkbox';
                 serieFeld.addEventListener('change', function () {
-                    meldung('zuordnungMeldung', serieFeld.checked
+                    zeilenMeldung(serieFeld.checked
                         ? 'This is a series: searching as series, result goes to "' + blatt.fremdeStandard + '".'
                         : 'Series off: searching films again.');
                     suchen.click();
@@ -1784,7 +1982,8 @@
                 leiste.title = leiste.textContent;
             }
 
-            function katSenden(leise) {
+            function katSenden(leise, vorher) {
+                vorher = vorher || gewaehlt.slice();
                 katBox.classList.add('speichert');
                 api('Kategorie', null, 'POST', {
                     Ordner: z.ordner,
@@ -1797,15 +1996,18 @@
                     gewaehlt = (e.kategorien || []).slice();
                     katStand();
                     if (!leise) {
-                        meldung('zuordnungMeldung',
-                            '"' + z.ordner + '" → '
-                            + (gewaehlt.length ? gewaehlt.join(', ') : 'Standard'), 'ok');
+                        zeilenMeldung('\u2713 ' + (gewaehlt.length ? gewaehlt.join(', ') : 'Standard'), 'ok');
                     }
-                }, function (xhr) {
+                }, function (f) {
                     katBox.classList.remove('speichert');
-                    var text = 'Category not saved.';
-                    try { text = JSON.parse(xhr.responseText).hinweis || text; } catch (err) { /* ignore */ }
-                    meldung('zuordnungMeldung', text, 'bad');
+                    // The buttons show what was wanted, not what is stored:
+                    // set them back.
+                    gewaehlt = vorher;
+                    katStand();
+                    fehlerText(f, 'Category not saved', function (text) {
+                        zeilenMeldung(text, 'bad');
+                        toast('"' + z.ordner + '": ' + text, 'bad');
+                    });
                 });
             }
 
@@ -1821,10 +2023,11 @@
                     : 'switch category ' + name;
                 b.setAttribute('aria-label', 'switch category ' + name);
                 b.addEventListener('click', function () {
+                    var vorher = gewaehlt.slice();
                     var i = gewaehlt.indexOf(name);
                     if (i >= 0) { gewaehlt.splice(i, 1); } else { gewaehlt.push(name); }
                     katStand();
-                    katSenden();
+                    katSenden(false, vorher);
                 });
                 katBox.appendChild(b);
                 schalter.push({ name: name, btn: b });
@@ -1843,11 +2046,12 @@
             stdBtn.appendChild(stdPunkt);
             stdBtn.appendChild(document.createTextNode('Standard'));
             stdBtn.title = 'no own category - ' + (standardJetzt || 'standard target');
-            stdBtn.setAttribute('aria-label', 'Standardkategorie verwenden');
+            stdBtn.setAttribute('aria-label', 'use the default category');
             stdBtn.addEventListener('click', function () {
+                var vorher = gewaehlt.slice();
                 gewaehlt = [];
                 katStand();
-                katSenden();
+                katSenden(false, vorher);
             });
             katBox.appendChild(stdBtn);
 
@@ -1860,59 +2064,70 @@
             var uebernehmen = document.createElement('button');
             uebernehmen.type = 'button'; uebernehmen.className = 'haupt klein'; uebernehmen.textContent = 'Apply';
             tdAktion.appendChild(uebernehmen);
+            // The result of this row's buttons appears here, next to them -
+            // the message line above the table is out of sight further down.
+            zeilenText = document.createElement('span');
+            zeilenText.className = 'csm-meldung csm-zeilen-meldung';
+            zeilenText.setAttribute('role', 'status');
+            zeilenText.setAttribute('aria-live', 'polite');
+            tdAktion.appendChild(zeilenText);
             tr.appendChild(tdAktion);
 
             laden.addEventListener('click', function () {
                 var wahl = anbieter.value || 'tmdb';
                 var id = kennung.value.trim();
-                if (!id) { meldung('zuordnungMeldung', 'No id given.', 'bad'); return; }
-                laden.disabled = true;
-                meldung('zuordnungMeldung', 'Loading info from ' + wahl.toUpperCase() + ' ...');
+                if (!id) { zeilenMeldung('No id given.', 'bad'); kennung.focus(); return; }
+                var fertig = beschaeftigt(laden, 'Loading ...');
+                zeilenMeldung('Asking ' + wahl.toUpperCase() + ' ...');
                 api('Kennung', { anbieter: wahl, kennung: id, serie: istSerieJetzt() }).then(function (t) {
-                    laden.disabled = false;
                     if (!t.gefunden) {
-                        meldung('zuordnungMeldung', t.hinweis || 'Not found.', 'bad');
+                        fertig(false);
+                        zeilenMeldung(t.hinweis || 'Not found.', 'bad');
                         return;
                     }
+                    fertig(true);
                     nameFeld.value = t.titel || nameFeld.value;
                     jahrFeld.value = t.jahr || jahrFeld.value;
                     zielSpan.textContent = zielVorschau(t.titel || nameFeld.value, t.jahr || jahrFeld.value, t.tmdbId);
                     tdZiel.title = zielSpan.textContent;
-                    meldung('zuordnungMeldung',
+                    zeilenMeldung(
                         'Found: ' + (t.titel || '?') + (t.jahr ? ' (' + t.jahr + ')' : '')
                         + (t.tmdbId ? ' · TMDB ' + t.tmdbId : '')
-                        + (t.hinweis ? ' · ' + t.hinweis : ''), 'ok');
-                }, function () {
-                    laden.disabled = false;
-                    meldung('zuordnungMeldung', 'Lookup failed.', 'bad');
+                        + (t.hinweis ? ' · ' + t.hinweis : '') + ' - press Apply to keep it.', 'ok');
+                }, function (f) {
+                    fertig(false);
+                    fehlerText(f, 'Lookup failed', function (text) { zeilenMeldung(text, 'bad'); });
                 });
             });
 
             suchen.addEventListener('click', function () {
-                suchen.disabled = true;
-                meldung('zuordnungMeldung', 'Searching for "' + (z.istName || z.ordner) + '" ...');
+                var fertig = beschaeftigt(suchen, 'Searching ...');
+                zeilenMeldung('Searching for "' + (z.istName || z.ordner) + '" ...');
                 api('Kennung/Suche', { name: z.istName || z.ordner, jahr: z.istJahr || '', serie: istSerieJetzt() })
                     .then(function (t) {
-                        suchen.disabled = false;
                         if (!t.gefunden) {
-                            meldung('zuordnungMeldung', t.hinweis || 'No match.', 'bad');
+                            fertig(false);
+                            zeilenMeldung(t.hinweis || 'No match.', 'bad');
                             return;
                         }
+                        fertig(true);
                         if (t.tmdbId) { anbieter.value = 'tmdb'; kennung.value = t.tmdbId; }
                         nameFeld.value = t.titel || nameFeld.value;
                         jahrFeld.value = t.jahr || jahrFeld.value;
                         zielSpan.textContent = zielVorschau(t.titel || nameFeld.value, t.jahr || jahrFeld.value, t.tmdbId);
                         tdZiel.title = zielSpan.textContent;
-                        meldung('zuordnungMeldung', (t.hinweis ? t.hinweis : 'Match: ' + (t.titel || '?')
-                            + (t.jahr ? ' (' + t.jahr + ')' : '') + (t.tmdbId ? ' · TMDB ' + t.tmdbId : '')), 'ok');
-                    }, function () {
-                        suchen.disabled = false;
-                        meldung('zuordnungMeldung', 'Search failed.', 'bad');
+                        zeilenMeldung((t.hinweis ? t.hinweis : 'Match: ' + (t.titel || '?')
+                            + (t.jahr ? ' (' + t.jahr + ')' : '') + (t.tmdbId ? ' · TMDB ' + t.tmdbId : ''))
+                            + ' - press Apply to keep it.', 'ok');
+                    }, function (f) {
+                        fertig(false);
+                        fehlerText(f, 'Search failed', function (text) { zeilenMeldung(text, 'bad'); });
                     });
             });
 
             uebernehmen.addEventListener('click', function () {
-                uebernehmen.disabled = true;
+                var fertig = beschaeftigt(uebernehmen, 'Saving ...');
+                zeilenMeldung('');
                 api('Zuordnung', null, 'POST', {
                     Ordner: z.ordner,
                     Anbieter: anbieter.value || 'tmdb',
@@ -1922,9 +2137,10 @@
                     Name: nameFeld.value.trim(),
                     Jahr: parseInt(jahrFeld.value, 10) || null
                 }).then(function (e) {
-                    uebernehmen.disabled = false;
+                    fertig(true);
+                    // Only an open row leaves the count of open ones.
+                    if (z.status !== 'zugeordnet' && tr.className.indexOf('erledigt') < 0) { offenZaehlen(-1); }
                     tr.className = 'erledigt';
-                    offenZaehlen(-1);
 
                     // A film that is really a series lands in the series tree in
                     // the same step - otherwise it would be written as a film
@@ -1938,15 +2154,17 @@
                         baum = ' \u00b7 tree "' + blatt.fremdeStandard + '"';
                     }
 
-                    meldung('zuordnungMeldung',
-                        'Applied: ' + (e.name || '') + (e.jahr ? ' (' + e.jahr + ')' : '')
-                        + (e.tmdbId ? ' \u00b7 TMDB ' + e.tmdbId : '') + baum
-                        + ' - the row disappears on the next refresh.', 'ok');
-                }, function (xhr) {
-                    uebernehmen.disabled = false;
-                    var text = 'Apply failed.';
-                    try { text = JSON.parse(xhr.responseText).hinweis || text; } catch (err) { /* ignore */ }
-                    meldung('zuordnungMeldung', text, 'bad');
+                    var text = 'Applied: ' + (e.name || '') + (e.jahr ? ' (' + e.jahr + ')' : '')
+                        + (e.tmdbId ? ' \u00b7 TMDB ' + e.tmdbId : '') + baum;
+                    zeilenMeldung('\u2713 ' + text + (e.ungeprueft ? ' (not checked - no TMDB key)' : ''), 'ok');
+                    toast(text + ' - the next merge uses it.', 'ok');
+                    bestandVeraltet = true;
+                }, function (f) {
+                    fertig(false);
+                    fehlerText(f, 'Apply failed', function (text) {
+                        zeilenMeldung(text, 'bad');
+                        toast('"' + z.ordner + '": ' + text, 'bad');
+                    });
                 });
             });
 
@@ -1986,9 +2204,40 @@
             feld('btnLetzte').disabled = blatt.seite >= blatt.seiten;
         }
 
+        // Loading state of the list: dimmed table, spinner, locked refresh.
+        // A rescan of the sources can take a while on a NAS - say so.
+        var ladeUhr = null;
+
+        function listeLaedt(an, erneuern) {
+            var tabelle = feld('bestandTabelle');
+            var anzeige = feld('bestandLaedt');
+            var neu = feld('btnNeu');
+            clearTimeout(ladeUhr);
+            if (tabelle) { tabelle.classList.toggle('laedt', an); tabelle.setAttribute('aria-busy', an ? 'true' : 'false'); }
+            if (neu) { neu.disabled = an; neu.classList.toggle('arbeitet', an && !!erneuern); }
+            if (!anzeige) { return; }
+            anzeige.hidden = !an;
+            if (an) {
+                anzeige.textContent = erneuern ? 'Reading the source folders ...' : 'Loading list ...';
+                ladeUhr = setTimeout(function () {
+                    anzeige.textContent = 'Reading the source folders - this can take a while on a NAS ...';
+                }, 2500);
+            }
+        }
+
+        function scanStandZeigen(iso) {
+            var el = feld('bestandStand');
+            if (!el) { return; }
+            el.textContent = iso ? 'Source folders read ' + vorZeit(iso) + ' - "Refresh" reads them again.' : '';
+            el.title = iso ? uhrzeit(iso) : '';
+        }
+
         function bestandLaden(seite, erneuern) {
             blatt.seite = Math.max(1, seite || 1);
-            meldung('zuordnungMeldung', 'Loading list ...');
+            // Only the newest answer counts: a slow earlier request (typing
+            // in the search field) must not overwrite a later one.
+            var nr = ++bestandNr;
+            listeLaedt(true, erneuern);
             var parameter = {
                 art: 'alle',
                 quelle: blatt.quelle,
@@ -2003,6 +2252,11 @@
             // ASP.NET only binds bool from true/false - "1" would be a 400.
             if (erneuern) { parameter.erneuern = 'true'; }
             api('Bestand', parameter).then(function (d) {
+                if (nr !== bestandNr) { return; }
+                listeLaedt(false);
+                bestandVeraltet = false;
+                bestandGeladen = Date.now();
+                scanStandZeigen(d.gescannt);
                 blatt.seiten = d.seiten || 1;
                 blatt.kategorien = d.kategorien || [];
                 blatt.fremdeKategorien = d.fremdeKategorien || [];
@@ -2040,7 +2294,7 @@
                 if (!zeilen.length) {
                     leereZeile(koerper, 7, blatt.suche || blatt.kategorie || blatt.status !== 'offen'
                         ? 'No title matches this selection.'
-                        : 'Alles zugeordnet. Nichts zu tun.');
+                        : 'Everything is mapped. Nothing to do.');
                 } else {
                     zeilen.forEach(function (z) { koerper.appendChild(bestandZeile(z)); });
                 }
@@ -2053,13 +2307,16 @@
                 if (!d.omdbSchluessel) {
                     leiste.appendChild(marke('Without an OMDB key, OMDB stays off', 'nfo'));
                 }
-                meldung('zuordnungMeldung', '');
                 var alleBox = feld('chkBestandAlle');
                 if (alleBox) { alleBox.checked = false; }
                 bestandAuswahlZeigen();
                 zahlenDerListe();
-            }, function () {
-                meldung('zuordnungMeldung', 'List not available.', 'bad');
+            }, function (f) {
+                if (nr !== bestandNr) { return; }
+                listeLaedt(false);
+                fehlerText(f, 'List not available', function (text) {
+                    meldung('zuordnungMeldung', text + ' - "Refresh" tries again.', 'bad');
+                });
             });
         }
 
@@ -2157,27 +2414,36 @@
             return ziele;
         }
 
-        function ignorierenSetzen(an) {
+        function ignorierenSetzen(an, knopf) {
             var pfade = bestandAuswahl();
             if (!pfade.length) { return; }
+            var fertig = beschaeftigt(knopf, an ? 'Ignoring ...' : 'Un-ignoring ...');
             meldung('zuordnungMeldung', an ? 'Putting on the ignore list ...' : 'Taking off the ignore list ...');
             api('Bestand/Ignorieren', null, 'POST', { pfade: pfade, ignorieren: an, ziele: bestandAuswahlZiele() }).then(function (r) {
+                fertig(true);
                 // The entries leave the target tree on the next merge; nothing
                 // is deleted, orphans move to '<target>-alt'.
-                meldung('zuordnungMeldung', an
+                var text = an
                     ? r.geaendert + ' on the ignore list (' + r.ignoriert + ' in total) - the next merge moves them out of the target tree.'
-                    : r.geaendert + ' off the ignore list (' + r.ignoriert + ' left) - the next merge brings them back.',
-                    'ok');
+                    : r.geaendert + ' off the ignore list (' + r.ignoriert + ' left) - the next merge brings them back.';
+                meldung('zuordnungMeldung', text, 'ok');
+                toast(text, 'ok');
                 var kopf = feld('chkBestandAlle');
                 if (kopf) { kopf.checked = false; }
-                bestandLaden(blatt.seite, true);
-            }, function () {
-                meldung('zuordnungMeldung', 'Ignore list not reachable.', 'bad');
+                // The ignore list is read on every request - no rescan needed.
+                bestandLaden(blatt.seite);
+            }, function (f) {
+                fertig(false);
+                bestandAuswahlZeigen();
+                fehlerText(f, 'Ignore list not saved', function (text) {
+                    meldung('zuordnungMeldung', text, 'bad');
+                    toast(text, 'bad');
+                });
             });
         }
 
-        feld('btnIgnorieren').addEventListener('click', function () { ignorierenSetzen(true); });
-        feld('btnEntignorieren').addEventListener('click', function () { ignorierenSetzen(false); });
+        feld('btnIgnorieren').addEventListener('click', function () { ignorierenSetzen(true, this); });
+        feld('btnEntignorieren').addEventListener('click', function () { ignorierenSetzen(false, this); });
 
         document.addEventListener('change', function (e) {
             if (e.target && e.target.id === 'chkBestandAlle') {
@@ -2207,41 +2473,59 @@
             koerper.appendChild(katZeile({}));
             schmutzigSetzen('quellen');
         });
-        feld('btnSpeichernQuellen').addEventListener('click', function () { speichern('quellenMeldung'); });
-        feld('btnSpeichernEinstellungen').addEventListener('click', function () { speichern('einstellungenMeldung'); });
+        feld('btnSpeichernQuellen').addEventListener('click', function () { speichern('quellenMeldung', this); });
+        feld('btnSpeichernEinstellungen').addEventListener('click', function () { speichern('einstellungenMeldung', this); });
 
         feld('btnVerwerfenQuellen').addEventListener('click', function () {
             if (!window.confirm('Discard changes to sources and categories?')) { return; }
+            var fertig = beschaeftigt(this);
             ApiClient.getPluginConfiguration(pluginId).then(function (c) {
+                fertig();
                 konfigurationZeigen(c);
                 meldung('quellenMeldung', 'Discarded.', 'ok');
+            }, function (f) {
+                fertig(false);
+                fehlerText(f, 'Configuration not readable - nothing was discarded', function (text) {
+                    meldung('quellenMeldung', text, 'bad');
+                });
             });
         });
         feld('btnVerwerfenEinstellungen').addEventListener('click', function () {
             if (!window.confirm('Discard changes to the settings?')) { return; }
+            var fertig = beschaeftigt(this);
             ApiClient.getPluginConfiguration(pluginId).then(function (c) {
+                fertig();
                 konfigurationZeigen(c);
                 meldung('einstellungenMeldung', 'Discarded.', 'ok');
+            }, function (f) {
+                fertig(false);
+                fehlerText(f, 'Configuration not readable - nothing was discarded', function (text) {
+                    meldung('einstellungenMeldung', text, 'bad');
+                });
             });
         });
         feld('chkNurPlanen').addEventListener('change', planHinweisZeigen);
 
         function laufStarten(btn, zielMeldung) {
-            var b = btn;
-            b.disabled = true;
+            var seit = Date.now();
+            var fertig = beschaeftigt(btn, 'Starting ...');
             meldung(zielMeldung, 'Run requested ...');
             api('Lauf', null, 'POST', {}).then(function (r) {
-                b.disabled = false;
-                meldung(zielMeldung, wert(r, 'nurPlanen', 'NurPlanen')
-                    ? 'Run started - dry run, nothing is written.'
-                    : 'Run started.');
-                laufBeobachtet = true;
-                beobachten();
-            }, function (xhr) {
-                b.disabled = false;
-                var text = 'Run not started.';
-                try { text = JSON.parse(xhr.responseText).hinweis || text; } catch (e) { /* ignore */ }
-                meldung(zielMeldung, text, 'bad');
+                fertig();
+                // Locked right away: the status takes a moment to say so.
+                [feld('btnLauf'), feld('btnZusammenfuehren')].forEach(function (k) { if (k) { k.disabled = true; } });
+                var text = wert(r, 'nurPlanen', 'NurPlanen')
+                    ? 'Run started - dry run, nothing is written. Progress is shown on the Overview tab.'
+                    : 'Run started. Progress is shown on the Overview tab.';
+                meldung(zielMeldung, text, 'ok');
+                toast(text, 'ok');
+                beobachten(seit);
+            }, function (f) {
+                fertig(false);
+                fehlerText(f, 'Run not started', function (text) {
+                    meldung(zielMeldung, text, 'bad');
+                    toast(text, 'bad');
+                });
                 statusLaden();
             });
         }
@@ -2254,15 +2538,19 @@
         });
 
         feld('btnSichern').addEventListener('click', function () {
-            var b = this;
-            b.disabled = true;
+            var fertig = beschaeftigt(this, 'Creating backup ...');
             api('Sicherung', null, 'POST', {}).then(function (r) {
-                b.disabled = false;
-                meldung('laufMeldung', 'Backup created: ' + (wert(r, 'name', 'Name') || 'ok'), 'ok');
+                fertig(true);
+                var text = 'Backup created: ' + (wert(r, 'name', 'Name') || 'ok');
+                meldung('laufMeldung', text, 'ok');
+                toast(text, 'ok');
                 sicherungenLaden();
-            }, function () {
-                b.disabled = false;
-                meldung('laufMeldung', 'Backup failed.', 'bad');
+            }, function (f) {
+                fertig(false);
+                fehlerText(f, 'Backup failed', function (text) {
+                    meldung('laufMeldung', text, 'bad');
+                    toast(text, 'bad');
+                });
             });
         });
 
@@ -2357,22 +2645,32 @@
             if (b) { b.disabled = n === 0; b.textContent = n > 0 ? 'Remove selected (' + n + ')' : 'Remove selected'; }
         }
 
-        function altLaden() {
+        function altLaedt(an) {
+            var tabelle = feld('altTabelle');
+            var anzeige = feld('altLaedt');
+            if (tabelle) { tabelle.classList.toggle('laedt', an); tabelle.setAttribute('aria-busy', an ? 'true' : 'false'); }
+            if (anzeige) { anzeige.hidden = !an; }
+            ['btnAltNeu', 'btnAltAlle'].forEach(function (id) { var k = feld(id); if (k) { k.disabled = an; } });
+        }
+
+        function altLaden(erneuern) {
             altGeladen = true;
-            meldung('altMeldung', 'Reading the target tree ...');
-            api('Aufraeumen').then(function (r) {
+            altLaedt(true);
+            api('Aufraeumen', erneuern === true ? { erneuern: 'true' } : null).then(function (r) {
+                altLaedt(false);
                 altZeilen = r.zeilen || [];
                 altZeigen();
-                meldung('altMeldung', '');
                 var stand = feld('altStand');
                 if (stand) {
                     stand.textContent = (r.bekannt === false)
                         ? 'No run with an expected list yet - please merge once.'
                         : 'Compared with the run ' + (vorZeit(r.stand) || '?') +
-                          ' · ' + zahl(altZeilen.length) + ' targets without a source';
+                          ' · ' + zahl(altZeilen.length) + ' targets without a source' +
+                          (r.gelesen ? ' · read ' + vorZeit(r.gelesen) : '');
                 }
-            }, function () {
-                meldung('altMeldung', 'List not readable.', 'bad');
+            }, function (f) {
+                altLaedt(false);
+                fehlerText(f, 'List not readable', function (text) { meldung('altMeldung', text, 'bad'); });
             });
         }
 
@@ -2385,20 +2683,23 @@
             if (!window.confirm(text + ' Nothing is deleted.')) { return; }
 
             var b = alle ? feld('btnAltAlle') : feld('btnAltWeg');
-            b.disabled = true;
-            meldung('altMeldung', 'Moving ...');
+            var fertig = beschaeftigt(b, 'Moving ...');
+            meldung('altMeldung', 'Moving ' + (alle ? zahl(altZeilen.length) : zahl(pfade.length)) + ' entries ...');
             api('Aufraeumen/Entfernen', null, 'POST', { alle: !!alle, pfade: pfade }).then(function (r) {
-                b.disabled = false;
+                fertig(!r.fehler);
                 meldung('altMeldung', r.meldung || 'Done.', r.fehler ? 'bad' : 'ok');
-                altGeladen = true;
+                toast(r.meldung || 'Done.', r.fehler ? 'bad' : 'ok');
                 altLaden();
-            }, function () {
-                b.disabled = false;
-                meldung('altMeldung', 'Not executed.', 'bad');
+            }, function (f) {
+                fertig(false);
+                fehlerText(f, 'Not executed', function (text) {
+                    meldung('altMeldung', text, 'bad');
+                    toast(text, 'bad');
+                });
             });
         }
 
-        feld('btnAltNeu').addEventListener('click', altLaden);
+        feld('btnAltNeu').addEventListener('click', function () { altLaden(true); });
         feld('btnAltWeg').addEventListener('click', function () { altWegraeumen(false); });
         feld('btnAltAlle').addEventListener('click', function () {
             if (altZeilen.length === 0) { return; }
@@ -2414,11 +2715,18 @@
             }
         });
 
+        // Status and backups do not depend on the configuration: ask for them
+        // at the same time instead of one after the other.
+        statusLaden();
+        sicherungenLaden();
         ApiClient.getPluginConfiguration(pluginId).then(function (c) {
             konfigurationZeigen(c);
-            statusLaden();
-            sicherungenLaden();
             zahlenDerListe();
+        }, function (f) {
+            fehlerText(f, 'Configuration not readable', function (text) {
+                meldung('laufMeldung', text + ' - please reload the page.', 'bad');
+                toast(text, 'bad');
+            });
         });
 
         tabZeigen('uebersicht');

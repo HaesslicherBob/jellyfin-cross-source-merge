@@ -60,7 +60,7 @@ public class BestandController : ControllerBase
                     || string.Equals(art, "serien", StringComparison.OrdinalIgnoreCase);
         var cfg = Config;
         var zustand = Zustand.Laden(Zustandsdatei, cfg.Quellen);
-        var index = AusBibliothek();
+        var index = Bestand.Bibliothek(AusBibliothek);
 
         // "alle" means: movies and series in one list. Each row carries
         // its kind itself, so the UI no longer has to
@@ -212,6 +212,10 @@ public class BestandController : ControllerBase
                 .ToList(),
             standardKategorie = Kategorien.Standard(cfg.Kategorien, serie)?.Name,
             tmdbSchluessel = !string.IsNullOrWhiteSpace(cfg.TmdbSchluessel),
+
+            // When the folders were last read from disk - the page shows it
+            // next to "Refresh", since new folders appear only after a rescan.
+            gescannt = Bestand.Gescannt,
             omdbSchluessel = !string.IsNullOrWhiteSpace(cfg.OmdbSchluessel),
             zeilen = teil
         });
@@ -273,7 +277,6 @@ public class BestandController : ControllerBase
 
         zustand.Ignoriert = menge.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
         zustand.Speichern();
-        Bestand.Verwerfen();
 
         return Ok(new
         {
