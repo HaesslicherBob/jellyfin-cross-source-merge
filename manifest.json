@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.0.15",
+        "changelog": "Faster settings page with clear feedback. The title list no longer rereads every source folder and the whole library on each page, filter or search: the disk scan is kept for 10 minutes (Refresh and every run read it again), and mappings, categories and the ignore list apply without a rescan. The cleanup tab keeps its size reading for 5 minutes. Runs show real progress and the current phase instead of 0 %, and the page follows a run until it ends. Every button shows a spinner while it works and a check or cross after; results of a title row appear in that row and as a notice at the bottom of the window; server hints are now shown instead of a plain 'failed'.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.15/cross-source-merge-0.0.15.zip",
+        "checksum": "101c9d0448b097075c11b0f8f9464c7d",
+        "timestamp": "2026-12-08T05:39:57Z"
+      },
+      {
         "version": "0.0.14",
         "changelog": "Three fixes. Clean-up runs once after both passes (films and series) with the combined target list, so a title of the other pass no longer moves to the old folder; the safety limit now also counts orphaned files. The TMDB cache keeps movies and series apart and also stores the language, so a series no longer gets the title of a film with the same id (old entries are looked up once more). Changes you save while a run is going (mappings, ignore list) are no longer overwritten when the run writes its state file. Releases are now built and published automatically when the version on main changes.",
         "targetAbi": "12.4.0.0",
