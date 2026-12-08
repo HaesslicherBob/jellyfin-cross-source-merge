@@ -143,7 +143,7 @@ public class MergeTask : IScheduledTask
             LetzterStart = DateTime.UtcNow,
             Ergebnis = "laeuft",
             Ausloeser = ausloeser,
-            Phase = "schreiben",
+            Phase = "preparing",
             Fortschritt = 0
         };
         status.Speichern(statusdatei);
@@ -164,7 +164,7 @@ public class MergeTask : IScheduledTask
             _logger.LogInformation("Cross-Source Merge: planning only (can be turned off in the settings) - nothing is written");
         }
 
-        status.Phase = cfg.NurPlanen ? "planen" : "schreiben";
+        status.Phase = cfg.NurPlanen ? "dry run - starting" : "starting";
         status.Speichern(statusdatei);
 
         progress?.Report(5);
@@ -174,7 +174,23 @@ public class MergeTask : IScheduledTask
         try
         {
             var lauf = new MergeLauf(_bibliothek, _pfade, _logger);
-            var bericht = await lauf.AusfuehrenAsync(cfg, cancellationToken).ConfigureAwait(false);
+            var zuletzt = DateTime.MinValue;
+            var bericht = await lauf.AusfuehrenAsync(cfg, cancellationToken, (prozent, phase) =>
+            {
+                progress?.Report(prozent);
+
+                // The page polls the status file every few seconds: write it on
+                // every new phase, but not more than once a second otherwise.
+                var neuePhase = !string.Equals(status.Phase, phase, StringComparison.Ordinal);
+                status.Fortschritt = Math.Clamp(prozent, 0, 99);
+                status.Phase = phase;
+                if (neuePhase || DateTime.UtcNow - zuletzt > TimeSpan.FromSeconds(1))
+                {
+                    zuletzt = DateTime.UtcNow;
+                    status.Speichern(statusdatei);
+                }
+            }).ConfigureAwait(false);
+            Bestand.Verwerfen();
             uhr.Stop();
             progress?.Report(100);
 

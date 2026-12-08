@@ -12,8 +12,80 @@ namespace Jellyfin.Plugin.CrossSourceMerge.Engine;
 /// </summary>
 public static class Bestand
 {
+    /// <summary>
+    /// How long a disk scan stays valid. The scan (folders, largest file,
+    /// NFO) is the expensive part on a NAS; everything that depends on the
+    /// state file (mappings, categories, ignore list) is derived fresh on
+    /// every request, so a mapping no longer needs a new scan. New folders in
+    /// a source show up after this time, after a run or with "Refresh".
+    /// </summary>
+    public static readonly TimeSpan Haltbarkeit = TimeSpan.FromMinutes(10);
+
     private static readonly object Sperre = new();
-    private static readonly Dictionary<string, (Ergebnis Liste, DateTime Stand)> Zwischen = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, (Rohscan Scan, DateTime Stand)> Zwischen = new(StringComparer.Ordinal);
+    private static (TmdbIndex Index, DateTime Stand)? _bibliothek;
+
+    /// <summary>One source folder as found on disk - without anything from the state.</summary>
+    private sealed class Rohordner
+    {
+        public string Pfad { get; init; } = string.Empty;
+
+        public string Name { get; init; } = string.Empty;
+
+        public string Medium { get; init; } = string.Empty;
+
+        public string? NameId { get; init; }
+
+        public (string Titel, int? Jahr) Gelesen { get; init; }
+
+        // The NFO is read only for folders that need it, and only once.
+        public Lazy<string?> NfoId { get; init; } = new(() => null);
+    }
+
+    private sealed class Rohscan
+    {
+        public bool Erreichbar { get; init; }
+
+        public List<Rohordner> Ordner { get; init; } = new();
+
+        public int OhneMedium { get; init; }
+    }
+
+    /// <summary>When the oldest scan still in use was made (null: none yet).</summary>
+    public static DateTime? Gescannt
+    {
+        get
+        {
+            lock (Sperre)
+            {
+                return Zwischen.Count == 0 ? null : Zwischen.Values.Min(v => v.Stand);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Title index from the library, kept as long as a disk scan. Reading every
+    /// movie and series from Jellyfin on every page turn was the slowest part
+    /// of the list.
+    /// </summary>
+    public static TmdbIndex Bibliothek(Func<TmdbIndex> lesen)
+    {
+        lock (Sperre)
+        {
+            if (_bibliothek is { } alt && DateTime.UtcNow - alt.Stand < Haltbarkeit)
+            {
+                return alt.Index;
+            }
+        }
+
+        var index = lesen();
+        lock (Sperre)
+        {
+            _bibliothek = (index, DateTime.UtcNow);
+        }
+
+        return index;
+    }
 
     /// <summary>Rows of one kind and the number of folders without their own medium.</summary>
     public sealed class Ergebnis
@@ -86,13 +158,93 @@ public static class Bestand
         public List<string> Kategorien { get; set; } = new();
     }
 
-    /// <summary>Discards the cache (after every manual mapping).</summary>
+    /// <summary>
+    /// Discards the disk scan and the library index ("Refresh", after a run).
+    /// A manual mapping does not need this: the state is read on every request.
+    /// </summary>
     public static void Verwerfen()
     {
         lock (Sperre)
         {
             Zwischen.Clear();
+            _bibliothek = null;
         }
+    }
+
+    private static Rohscan DiskLesen(Quelle q, ILogger log)
+    {
+        var erreichbar = q.Erreichbar();
+        if (!erreichbar)
+        {
+            log.LogWarning("Inventory: source {Kennung} ({Pfad}) not reachable", q.Kennung, q.Pfad);
+        }
+
+        string[] ordner;
+        try
+        {
+            ordner = erreichbar ? Directory.GetDirectories(q.Pfad) : Array.Empty<string>();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning("Inventory: source {Kennung} not readable ({Fehler})", q.Kennung, ex.Message);
+            ordner = Array.Empty<string>();
+        }
+
+        var liste = new List<Rohordner>();
+        var ohneMedium = 0;
+        foreach (var pfad in ordner.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        {
+            var name = Path.GetFileName(pfad);
+            if (name.StartsWith('.'))
+            {
+                continue;
+            }
+
+            // Without its own medium there is nothing to map: a .strm in
+            // the NAS source is a stream reference, not a NAS file.
+            var medium = BesteDatei(pfad, q.Art);
+            if (medium is null)
+            {
+                ohneMedium++;
+                continue;
+            }
+
+            var nfoPfad = pfad;
+            liste.Add(new Rohordner
+            {
+                Pfad = pfad,
+                Name = name,
+                Medium = medium,
+                NameId = Textregeln.TmdbAusNamen(name),
+                Gelesen = Lesen(name),
+                NfoId = new Lazy<string?>(() => Nfo.TmdbId(nfoPfad))
+            });
+        }
+
+        return new Rohscan { Erreichbar = erreichbar, Ordner = liste, OhneMedium = ohneMedium };
+    }
+
+    private static Rohscan Scan(Quelle q, bool serie, ILogger log)
+    {
+        var schluessel = (serie ? "series|" : "movie|") + q.Art + "|" + q.Pfad;
+        lock (Sperre)
+        {
+            // A source that was not reachable is asked again after a minute:
+            // a NAS that wakes up must not stay missing for the full time.
+            if (Zwischen.TryGetValue(schluessel, out var alt)
+                && DateTime.UtcNow - alt.Stand < (alt.Scan.Erreichbar ? Haltbarkeit : TimeSpan.FromMinutes(1)))
+            {
+                return alt.Scan;
+            }
+        }
+
+        var scan = DiskLesen(q, log);
+        lock (Sperre)
+        {
+            Zwischen[schluessel] = (scan, DateTime.UtcNow);
+        }
+
+        return scan;
     }
 
     /// <summary>List of all source folders of one kind.</summary>
@@ -104,13 +256,6 @@ public static class Bestand
         ILogger log)
     {
         var art = serie ? "series" : "movie";
-        lock (Sperre)
-        {
-            if (Zwischen.TryGetValue(art, out var alt) && (DateTime.UtcNow - alt.Stand) < TimeSpan.FromSeconds(120))
-            {
-                return alt.Liste;
-            }
-        }
 
         var zusatz = new Dictionary<string, (string Titel, string? Jahr)>(StringComparer.Ordinal);
         foreach (var (schluessel, name) in zustand.Namen)
@@ -142,42 +287,17 @@ public static class Bestand
         var ohneMedium = 0;
         foreach (var q in MergeLauf.Quellen(cfg, serie))
         {
-            var erreichbar = q.Erreichbar();
-            if (!erreichbar)
-            {
-                log.LogWarning("Inventory: source {Kennung} ({Pfad}) not reachable", q.Kennung, q.Pfad);
-            }
+            var scan = Scan(q, serie, log);
+            var erreichbar = scan.Erreichbar;
+            ohneMedium += scan.OhneMedium;
 
-            string[] ordner;
-            try
+            foreach (var roh in scan.Ordner)
             {
-                ordner = erreichbar ? Directory.GetDirectories(q.Pfad) : Array.Empty<string>();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                log.LogWarning("Inventory: source {Kennung} not readable ({Fehler})", q.Kennung, ex.Message);
-                ordner = Array.Empty<string>();
-            }
-
-            foreach (var pfad in ordner.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
-            {
-                var name = Path.GetFileName(pfad);
-                if (name.StartsWith('.'))
-                {
-                    continue;
-                }
-
-                // Without its own medium there is nothing to map: a .strm in
-                // the NAS source is a stream reference, not a NAS file.
-                var medium = BesteDatei(pfad, q.Art);
-                if (medium is null)
-                {
-                    ohneMedium++;
-                    continue;
-                }
-
+                var pfad = roh.Pfad;
+                var name = roh.Name;
+                var medium = roh.Medium;
                 var hand = Zustand.Hand(zustand.Zuordnungen, pfad);
-                var lesen = Lesen(name);
+                var lesen = roh.Gelesen;
 
                 var zeile = new Zeile
                 {
@@ -202,7 +322,7 @@ public static class Bestand
                 }
                 else
                 {
-                    var tid = Textregeln.TmdbAusNamen(name);
+                    var tid = roh.NameId;
                     if (tid is not null)
                     {
                         zeile.IstId = tid;
@@ -210,7 +330,7 @@ public static class Bestand
                     }
                     else
                     {
-                        tid = Nfo.TmdbId(pfad);
+                        tid = roh.NfoId.Value;
                         if (tid is not null)
                         {
                             zeile.IstId = tid;
@@ -268,13 +388,7 @@ public static class Bestand
             }
         }
 
-        var ergebnis = new Ergebnis { Zeilen = zeilen, OhneMedium = ohneMedium };
-        lock (Sperre)
-        {
-            Zwischen[art] = (ergebnis, DateTime.UtcNow);
-        }
-
-        return ergebnis;
+        return new Ergebnis { Zeilen = zeilen, OhneMedium = ohneMedium };
     }
 
     /// <summary>

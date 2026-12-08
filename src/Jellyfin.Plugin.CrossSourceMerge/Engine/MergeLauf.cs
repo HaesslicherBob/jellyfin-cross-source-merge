@@ -32,7 +32,13 @@ public sealed class MergeLauf
     /// <summary>
     /// Runs the merge for the configured categories.
     /// </summary>
-    public async Task<Laufbericht> AusfuehrenAsync(PluginConfiguration cfg, CancellationToken ct)
+    /// <param name="cfg">Configuration of this run.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <param name="melden">
+    /// Optional progress: percent (0-100) and a short phase text. The settings
+    /// page shows both - without it the bar stood at 0 % for the whole run.
+    /// </param>
+    public async Task<Laufbericht> AusfuehrenAsync(PluginConfiguration cfg, CancellationToken ct, Action<int, string>? melden = null)
     {
         var bericht = new Laufbericht();
         var verweiseGeprueft = new HashSet<string>(StringComparer.Ordinal);
@@ -48,6 +54,7 @@ public sealed class MergeLauf
         await Sperre.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            melden?.Invoke(2, "reading the library");
             var zustand = Zustand.Laden(Zustandsdatei, cfg.Quellen);
             var index = AusBibliothek(cfg);
             var zusatz = ZusatzAusZuordnungen(zustand);
@@ -72,6 +79,12 @@ public sealed class MergeLauf
                 var quellen = Quellen(cfg, istSerie);
                 var kategorien = Kategorien.Liste(cfg.Kategorien, istSerie);
 
+                // Movies take 5-50 %, series 50-90 %: scanning and TMDB first,
+                // then the categories share the rest of the pass.
+                var passStart = istSerie ? 50 : 5;
+                var passBreite = istSerie ? 40 : 45;
+                var passName = istSerie ? "series" : "movies";
+
                 // The category carries the art: a film that is really a series
                 // gets a series category and is then written as a series into
                 // that tree (season folder, S01E01). Without this the work would
@@ -92,10 +105,12 @@ public sealed class MergeLauf
                 // The ignore list is kept by full source path: the same title
                 // may be wanted from one source and not from another.
                 var ignoriert = new HashSet<string>(zustand.Ignoriert, StringComparer.OrdinalIgnoreCase);
+                melden?.Invoke(passStart, "scanning " + passName);
                 var gruppen = istSerie
                     ? Scannen.Serien(quellen, index, zusatz, _log, zustand.Zuordnungen, ignoriert)
                     : Scannen.Filme(quellen, index, zusatz, _log, zustand.Zuordnungen, ignoriert);
 
+                melden?.Invoke(passStart + (passBreite / 5), "looking up " + passName + " on TMDB");
                 await ErgaenzenAsync(gruppen, index, cfg, istSerie, ct).ConfigureAwait(false);
 
                 // The name of a target folder comes from TMDB, not from the
@@ -120,8 +135,14 @@ public sealed class MergeLauf
 
                 bericht.Werke += gruppen.Count;
 
+                var katNummer = 0;
                 foreach (var kat in kategorien)
                 {
+                    melden?.Invoke(
+                        passStart + (passBreite * 2 / 5) + (passBreite * 3 / 5 * katNummer / kategorien.Count),
+                        (cfg.NurPlanen ? "planning " : "writing ") + passName + " - " + kat.Name);
+                    katNummer++;
+
                     var schluessel = verteilung
                         .Where(kv => kv.Value.Contains(kat.Name))
                         .Select(kv => kv.Key)
@@ -213,6 +234,7 @@ public sealed class MergeLauf
                 }
             }
 
+            melden?.Invoke(92, "cleaning up");
             if (!cfg.NurPlanen)
             {
                 Aufraeumen.NachLauf(soll, cfg.Aufraeumen, tot.Count, cfg.AufraeumenTage, sofort, _log);
@@ -238,6 +260,7 @@ public sealed class MergeLauf
                 }
             }
 
+            melden?.Invoke(96, "saving");
             if (!cfg.NurPlanen)
             {
                 try

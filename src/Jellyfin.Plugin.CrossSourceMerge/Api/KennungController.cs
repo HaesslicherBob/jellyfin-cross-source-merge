@@ -203,7 +203,6 @@ public class KennungController : ControllerBase
         }
 
         zustand.Speichern();
-        Engine.Bestand.Verwerfen();
 
         return Ok(new
         {
@@ -280,7 +279,6 @@ public class KennungController : ControllerBase
         }
 
         zustand.Speichern();
-        Engine.Bestand.Verwerfen();
 
         return Ok(new { ordner, kategorien = wunsch });
     }
@@ -300,7 +298,6 @@ public class KennungController : ControllerBase
         if (weg)
         {
             zustand.Speichern();
-            Engine.Bestand.Verwerfen();
         }
 
         return Ok(new { entfernt = weg });
@@ -393,10 +390,6 @@ public class KennungController : ControllerBase
         {
             return BadRequest(new { hinweis = meldung });
         }
-
-        // The state is a different one: the list must not answer from the
-        // previous cache.
-        Engine.Bestand.Verwerfen();
 
         return Ok(new { meldung });
     }

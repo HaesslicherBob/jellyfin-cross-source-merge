@@ -15,7 +15,7 @@ function P(v) {
     return { then: function (a, b) { setTimeout(function () { try { a && a(v); } catch (e) { window.__fehler = (window.__fehler || []).concat(String(e)); } }, 0); return this; } };
 }
 function KONFIG() {
-    return { Quellen: [{ Kennung: '1 Lokal', Art: 'Lokal', Rang: 10, Pfad: '/q', StandardKategorie: '' }],
+    return { Quellen: [{ Name: 'Lokal', Kennung: '1 Lokal', Art: 'Lokal', Rang: 10, Pfad: '/q', StandardKategorie: '' }],
              Kategorien: [{ Name: 'Filme', IstSerie: false, Zielpfad: '/z/filme', Standard: true },
                           { Name: 'Dokumentationen', IstSerie: false, Zielpfad: '/z/doku' },
                           { Name: 'Serien', IstSerie: true, Zielpfad: '/z/serien', Standard: true }],
@@ -174,6 +174,71 @@ const warte = (ms) => new Promise(r => setTimeout(r, ms));
     await warte(300);
     const bestand = w.__aufrufe.filter(a => /Bestand/.test(a.url)).pop();
     pruefe('refresh requests erneuern', 'true', /erneuern=true/.test(bestand.url));
+
+    // Switching tabs back and forth must not reload an unchanged list
+    w.__aufrufe.length = 0;
+    tab('uebersicht').click();
+    tab('zuordnungen').click();
+    await warte(200);
+    pruefe('tab switch keeps a fresh list', '0', w.__aufrufe.filter(a => /Bestand/.test(a.url)).length);
+
+    // Errors: Jellyfin's ApiClient rejects with the fetch response - the
+    // server's hint must reach the row that caused it.
+    const echtesAjax = w.ApiClient.ajax;
+    w.ApiClient.ajax = function (o) {
+        if (o.type === 'POST' && /Zuordnung/.test(o.url)) {
+            return { then: function (a, b) {
+                setTimeout(function () {
+                    b({ status: 400, json: function () { return w.Promise.resolve({ hinweis: 'TMDB does not know this id' }); } });
+                }, 0);
+                return this;
+            } };
+        }
+        return echtesAjax(o);
+    };
+    const zeile = d.querySelectorAll('#bestandBody tr')[0];
+    const anwenden = [...zeile.querySelectorAll('button')].find(b => b.textContent.trim() === 'Apply');
+    anwenden.click();
+    pruefe('apply is busy while saving', 'true', anwenden.disabled && anwenden.classList.contains('arbeitet'));
+    await warte(100);
+    pruefe('server hint shows in the row', 'TMDB does not know this id', zeile.querySelector('.csm-zeilen-meldung').textContent);
+    pruefe('apply is usable again', 'false', String(anwenden.disabled));
+    pruefe('error appears as a notice', 'true',
+        /TMDB does not know this id/.test([...d.querySelectorAll('.csm-toast')].map(t => t.textContent).join('|')));
+    w.ApiClient.ajax = echtesAjax;
+
+    // Only the newest list answer counts
+    let spaet = null;
+    w.ApiClient.ajax = function (o) {
+        if (/Bestand/.test(o.url) && /suche=alt/.test(o.url)) {
+            return { then: function (a) { spaet = function () { a(Object.assign({}, JSON.parse(JSON.stringify(w.__bestand || {})), { zeilen: [] })); }; return this; } };
+        }
+        return echtesAjax(o);
+    };
+    const suchfeld = d.getElementById('txtSuche');
+    suchfeld.value = 'alt';
+    suchfeld.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+    suchfeld.value = '';
+    suchfeld.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
+    await warte(100);
+    spaet();
+    await warte(50);
+    pruefe('a late answer does not overwrite a newer one', 2, d.querySelectorAll('#bestandBody tr').length);
+    w.ApiClient.ajax = echtesAjax;
+
+    // A success notice survives the list reload it triggers
+    d.querySelectorAll('.bestand-box')[0].checked = true;
+    d.querySelectorAll('.bestand-box')[0].dispatchEvent(new w.Event('change', { bubbles: true }));
+    w.ApiClient.ajax = function (o) {
+        if (o.type === 'POST' && /Ignorieren/.test(o.url)) {
+            return { then: function (a) { setTimeout(function () { a({ geaendert: 1, ignoriert: 1 }); }, 0); return this; } };
+        }
+        return echtesAjax(o);
+    };
+    d.getElementById('btnIgnorieren').click();
+    await warte(200);
+    pruefe('ignore message stays after the reload', 'true', /on the ignore list/.test(d.getElementById('zuordnungMeldung').textContent));
+    w.ApiClient.ajax = echtesAjax;
 
     console.log(fehler === 0 ? 'PAGE OK' : 'PAGE FAIL (' + fehler + ')');
     process.exit(fehler === 0 ? 0 : 1);
