@@ -303,15 +303,21 @@ categories.
 
 ## The settings page
 
-The page has five tabs:
+The header shows the run state at all times (last run, progress while merging,
+a *Dry run* badge) next to **Merge now**. Below it are five tabs:
 
 | Tab | Content |
 |---|---|
-| Overview | state of the last run, numbers, *Run now*, backups (list, size, *restore*) |
-| Mappings | one row per source folder that has no id, filterable, sortable, paged |
-| Sources & Categories | one row per folder with rank, tag, default category |
-| Cleanup | targets without a source: folders and files the plan no longer knows — remove them one by one or all at once |
-| Settings | target folders, schedule, source check, dry run, NFO, cleanup, keys |
+| Overview | last run with numbers and progress, *What needs attention* (titles without an id, leftovers, dry run, missing key or schedule — each with a button that leads there), and a picture of which sources feed which targets |
+| Titles | the work list: filter by *Needs an ID / No title yet / Mapped / Ignored / All*, search, source and category. Picking a title opens the editor next to the list: id check or TMDB search (runs automatically for a title without id), title and year with a live preview of the target name, categories, *Apply & next*, ignore, forget a manual mapping. Keyboard: ↑/↓ or j/k, `/` to search, Ctrl+Enter to apply and move on |
+| Sources & targets | one card per source (name, tag, priority, kind, folder, default target, *keep links while offline*, preview of the version label) and per target folder (movies or series, folder, keywords, default). Mistakes such as a priority used twice are shown on the card while typing |
+| Cleanup | leftovers in the target folders: move selected or all of them to `<target>-alt` |
+| Settings | running (dry run, at startup, interval, source check), writing (NFO, automatic cleanup), metadata keys, backups (list, *back up now*, *restore*), advanced |
+
+Changes in *Sources & targets* and *Settings* are one draft: a bar at the bottom
+appears as soon as something differs from what is saved, names what still has to
+be fixed, and saves both at once (Ctrl+S works too). Undoing an edit makes the bar
+go away again.
 
 <img src="docs/settings-sources.png" alt="Sources table: tag, kind, rank, source folder, default category and the shadow switch per row" width="100%">
 

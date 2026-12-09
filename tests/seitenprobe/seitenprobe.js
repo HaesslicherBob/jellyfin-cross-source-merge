@@ -15,7 +15,7 @@ function P(v) {
     return { then: function (a, b) { setTimeout(function () { try { a && a(v); } catch (e) { window.__fehler = (window.__fehler || []).concat(String(e)); } }, 0); return this; } };
 }
 function KONFIG() {
-    return { Quellen: [{ Name: 'Lokal', Kennung: '1 Lokal', Art: 'Lokal', Rang: 10, Pfad: '/q', StandardKategorie: '' }],
+    return { Quellen: [{ Name: 'Lokal', Kennung: '1 Lokal', Art: 'Lokal', Rang: 10, Pfad: '/q', StandardKategorie: '', FilmePfad: '/alt/filme' }],
              Kategorien: [{ Name: 'Filme', IstSerie: false, Zielpfad: '/z/filme', Standard: true },
                           { Name: 'Dokumentationen', IstSerie: false, Zielpfad: '/z/doku' },
                           { Name: 'Serien', IstSerie: true, Zielpfad: '/z/serien', Standard: true }],
@@ -23,7 +23,7 @@ function KONFIG() {
 }
 var BESTAND = {
     seiten: 1, gesamt: 2,
-    kategorien: ['Filme', 'Dokumentationen'], standardKategorie: 'Filme', fremdeStandard: 'Serien',
+    kategorien: ['Filme', 'Dokumentationen'], standardKategorie: 'Filme', fremdeStandard: 'Serien', offen: 1, tmdbSchluessel: true,
     zeilen: [
         { art: 'movie', ordner: 'Irgendein Film (2020)', quelle: '1 Lokal', pfad: '/q/Irgendein Film (2020)',
           istId: '123', istHerkunft: 'name', istName: 'Irgendein Film', istJahr: 2020,
@@ -42,6 +42,9 @@ window.ApiClient = {
     updatePluginConfiguration: function (id, c) { window.__aufrufe.push({ art: 'config', c: c }); return P(undefined); },
     ajax: function (o) {
         window.__aufrufe.push({ art: o.type || 'GET', url: o.url, koerper: o.data ? JSON.parse(o.data) : null });
+        if (/Kennung\\/Suche/.test(o.url)) { return P({ gefunden: true, titel: 'Tiefsee', jahr: 2019, tmdbId: '99' }); }
+        if (o.type === 'POST' && /Ignorieren/.test(o.url)) { return P({ geaendert: 1, ignoriert: 1 }); }
+        if (o.type === 'POST' && /Zuordnung/.test(o.url)) { return P({ name: 'Tiefsee', jahr: 2019, tmdbId: '99' }); }
         if (o.type === 'POST') {
             var k = o.data ? JSON.parse(o.data).Kategorien : [];
             return P({ ordner: 'x', kategorien: k });
@@ -83,135 +86,104 @@ const warte = (ms) => new Promise(r => setTimeout(r, ms));
     const w = dom.window;
     const d = w.document;
     await warte(300);
+    pruefe('no exception while starting', 'undefined', String(w.__fehler));
 
     const tab = (name) => [...d.querySelectorAll('.csm-tab')].find(t => t.getAttribute('data-tab') === name);
+    const knopfMit = (wurzel, text) => [...wurzel.querySelectorAll('button')].find(b => b.textContent.trim() === text);
+    const posts = (re) => w.__aufrufe.filter(a => a.art === 'POST' && re.test(a.url));
+
+    // Overview: sources and targets drawn, to-do list filled
+    pruefe('overview shows the source', 'true', /Lokal/.test(d.getElementById('flussBild').textContent));
+    pruefe('to-do list names open titles', 'true', /need an id|needs an id/.test(d.getElementById('aufgabenListe').textContent));
+
     tab('zuordnungen').click();
     await warte(400);
-
-    const zeilen = d.querySelectorAll('#bestandBody tr');
+    let zeilen = d.querySelectorAll('#titelListe .csm-zeile');
     pruefe('two rows rendered', 2, zeilen.length);
 
-    const erste = zeilen[0];
-    pruefe('toggle per category and default', 'Filme|Dokumentationen|Standard',
-        [...erste.querySelectorAll('.csm-kat')].map(b => b.textContent).join('|'));
-    pruefe('nothing selected without a mapping', 'false|false',
-        [...erste.querySelectorAll('.csm-kat:not(.std)')].map(b => b.getAttribute('aria-pressed')).join('|'));
-    pruefe('status line names the default', '\u2192 Standard (Filme)', erste.querySelector('.csm-kat-stand').textContent);
+    zeilen[0].click();
+    await warte(50);
+    const detail = d.getElementById('detailInhalt');
+    pruefe('editor opens for the row', 'Irgendein Film (2020)', detail.querySelector('h3').textContent);
+    pruefe('toggle per category and default', 'Filme|Dokumentationen|Default',
+        [...detail.querySelectorAll('button.kat')].map(b => b.textContent).join('|'));
+    pruefe('only default is on without a mapping', 'false|false|true',
+        [...detail.querySelectorAll('button.kat')].map(b => b.getAttribute('aria-pressed')).join('|'));
+    pruefe('status line names the default', 'true', /default target \(Filme\)/.test(detail.textContent));
 
-    const zweite = zeilen[1];
-    pruefe('saved multi-selection is visible', 'true|true',
-        [...zweite.querySelectorAll('.csm-kat:not(.std)')].map(b => b.getAttribute('aria-pressed')).join('|'));
-    pruefe('status line shows both', '\u2192 Filme, Dokumentationen', zweite.querySelector('.csm-kat-stand').textContent);
+    w.__aufrufe.length = 0;
+    knopfMit(detail, 'Dokumentationen').click();
+    await warte(100);
+    pruefe('category click sends one category', 'Dokumentationen', posts(/Kategorie/).pop().koerper.Kategorien.join('|'));
+    knopfMit(d.getElementById('detailInhalt'), 'Filme').click();
+    await warte(100);
+    pruefe('second click sends both', 'Dokumentationen,Filme', posts(/Kategorie/).pop().koerper.Kategorien.join(','));
+    knopfMit(d.getElementById('detailInhalt'), 'Default').click();
+    await warte(100);
+    pruefe('default sends an empty list', '', posts(/Kategorie/).pop().koerper.Kategorien.join(','));
 
-    // A film that is really a series: the switch changes the search kind and
-    // files the title into the series tree in the same step - without it the
-    // wrong id would keep winning and the film would never reach its tree.
-    const schalter = zweite.querySelector('.csm-serie input');
+    // The second row keeps its saved multi-selection
+    d.querySelectorAll('#titelListe .csm-zeile')[1].click();
+    await warte(50);
+    pruefe('saved multi-selection is visible', 'true|true|false',
+        [...d.querySelectorAll('#detailInhalt button.kat')].map(b => b.getAttribute('aria-pressed')).join('|'));
+
+    // A film that is really a series: searches as series, files into the series tree on apply
+    const schalter = d.querySelector('#detailInhalt input.wipp');
     pruefe('series switch on a film row', 'true', !!schalter);
     w.__aufrufe.length = 0;
     schalter.click();
-    await warte(200);
-    const suche = w.__aufrufe.filter(a => /Kennung\/Suche/.test(a.url)).pop();
-    pruefe('switch searches as series', 'true', /serie=true/.test(suche.url));
-
-    w.__aufrufe.length = 0;
-    [...zweite.querySelectorAll('button')].find(b => b.textContent.trim() === 'Apply').click();
-    await warte(300);
-    const zuordnung = w.__aufrufe.filter(a => a.art === 'POST' && /Zuordnung/.test(a.url))[0];
-    pruefe('apply keeps the film namespace', 'movie', zuordnung.koerper.Art);
-    pruefe('apply marks it as a series', 'true', String(zuordnung.koerper.Serie));
-    const katPost = w.__aufrufe.filter(a => a.art === 'POST' && /Kategorie/.test(a.url))[0];
-    pruefe('apply files it into the series tree', 'true',
-        !!katPost && katPost.koerper.Kategorien.indexOf('Serien') >= 0);
-
-    w.__aufrufe.length = 0;
-    [...erste.querySelectorAll('.csm-kat')].find(b => b.textContent === 'Dokumentationen').click();
-    await warte(200);
-    let post = w.__aufrufe.find(a => a.art === 'POST');
-    pruefe('click sends POST', 'true', !!post);
-    pruefe('one category', 'Dokumentationen', post.koerper.Kategorien.join('|'));
-
-    [...erste.querySelectorAll('.csm-kat')].find(b => b.textContent === 'Filme').click();
-    await warte(200);
-    let posts = w.__aufrufe.filter(a => a.art === 'POST');
-    pruefe('second click sends both', 'Dokumentationen,Filme', posts[posts.length - 1].koerper.Kategorien.join(','));
-
-    erste.querySelector('.csm-kat.std').click();
-    await warte(200);
-    posts = w.__aufrufe.filter(a => a.art === 'POST');
-    pruefe('default sends an empty list', '', posts[posts.length - 1].koerper.Kategorien.join(','));
-
-    // Configuration: a missing target path must not vanish silently
-    tab('quellen').click();
     await warte(100);
-    const pfad = d.querySelector('#kategorienBody tr .k-pfad');
-    pfad.value = '';
+    const suche = w.__aufrufe.filter(a => /Kennung\/Suche/.test(a.url)).pop();
+    pruefe('switch searches as series', 'true', !!suche && /serie=true/.test(suche.url));
     w.__aufrufe.length = 0;
-    const speichern = [...d.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save' && b.closest('[data-tab="quellen"]'));
-    speichern.click();
-    await warte(300);
-    pruefe('no save without a path', 'false', !!w.__aufrufe.find(a => a.art === 'config'));
-    pruefe('message names the reason', 'true',
-        /target path/i.test([...d.querySelectorAll('.csm-meldung')].map(m => m.textContent).join('|')));
-    pruefe('row is marked', 'true', d.querySelector('#kategorienBody tr').className.indexOf('csm-fehlerzeile') >= 0);
+    knopfMit(d.getElementById('detailInhalt'), 'Apply').click();
+    await warte(200);
+    const zuordnung = posts(/Zuordnung/)[0];
+    pruefe('apply keeps the film namespace', 'movie', zuordnung && zuordnung.koerper.Art);
+    pruefe('apply marks it as a series', 'true', String(zuordnung && zuordnung.koerper.Serie));
+    const katPost = posts(/Kategorie/)[0];
+    pruefe('apply files it into the series tree', 'true', !!katPost && katPost.koerper.Kategorien.indexOf('Serien') >= 0);
+    pruefe('row shows it as applied', 'true', /Applied/.test(d.querySelectorAll('#titelListe .csm-zeile')[1].textContent));
 
-    pfad.value = '/z/filme';
-    w.__aufrufe.length = 0;
-    const vorher = w.__configAufrufe;
-    speichern.click();
-    await warte(400);
-    pruefe('with a path it is saved', 'true', !!w.__aufrufe.find(a => a.art === 'config'));
-    pruefe('confirmation appears despite 204', 'true',
-        /Saved/.test([...d.querySelectorAll('.csm-meldung')].map(m => m.textContent).join('|')));
-    pruefe('configuration is reloaded', 'true', w.__configAufrufe > vorher);
-    pruefe('no exception error in the page', 'undefined', String(w.__fehler));
+    // Errors: the server's hint reaches the editor and a notice
+    const echtesAjax = w.ApiClient.ajax;
+    w.ApiClient.ajax = function (o) {
+        if (o.type === 'POST' && /Zuordnung/.test(o.url)) {
+            return { then: function (a, b) {
+                setTimeout(function () { b({ status: 400, json: function () { return w.Promise.resolve({ hinweis: 'TMDB does not know this id' }); } }); }, 0);
+                return this;
+            } };
+        }
+        return echtesAjax(o);
+    };
+    d.querySelectorAll('#titelListe .csm-zeile')[0].click();
+    await warte(50);
+    const anwenden = knopfMit(d.getElementById('detailInhalt'), 'Apply & next');
+    anwenden.click();
+    pruefe('apply is busy while saving', 'true', anwenden.disabled && anwenden.classList.contains('arbeitet'));
+    await warte(100);
+    pruefe('server hint shows in the editor', 'TMDB does not know this id', d.querySelector('#detailInhalt .csm-treffer').textContent);
+    pruefe('apply is usable again', 'false', String(anwenden.disabled));
+    pruefe('error appears as a notice', 'true', /TMDB does not know this id/.test(d.getElementById('toasts').textContent));
+    w.ApiClient.ajax = echtesAjax;
 
-    // Refresh must bypass the cache
-    tab('zuordnungen').click();
-    await warte(300);
+    // Refresh bypasses the cache; switching tabs keeps a fresh list
     w.__aufrufe.length = 0;
     d.getElementById('btnNeu').click();
-    await warte(300);
-    const bestand = w.__aufrufe.filter(a => /Bestand/.test(a.url)).pop();
-    pruefe('refresh requests erneuern', 'true', /erneuern=true/.test(bestand.url));
-
-    // Switching tabs back and forth must not reload an unchanged list
+    await warte(200);
+    pruefe('rescan requests erneuern', 'true', /erneuern=true/.test(w.__aufrufe.filter(a => /Bestand/.test(a.url)).pop().url));
     w.__aufrufe.length = 0;
     tab('uebersicht').click();
     tab('zuordnungen').click();
     await warte(200);
     pruefe('tab switch keeps a fresh list', '0', w.__aufrufe.filter(a => /Bestand/.test(a.url)).length);
 
-    // Errors: Jellyfin's ApiClient rejects with the fetch response - the
-    // server's hint must reach the row that caused it.
-    const echtesAjax = w.ApiClient.ajax;
-    w.ApiClient.ajax = function (o) {
-        if (o.type === 'POST' && /Zuordnung/.test(o.url)) {
-            return { then: function (a, b) {
-                setTimeout(function () {
-                    b({ status: 400, json: function () { return w.Promise.resolve({ hinweis: 'TMDB does not know this id' }); } });
-                }, 0);
-                return this;
-            } };
-        }
-        return echtesAjax(o);
-    };
-    const zeile = d.querySelectorAll('#bestandBody tr')[0];
-    const anwenden = [...zeile.querySelectorAll('button')].find(b => b.textContent.trim() === 'Apply');
-    anwenden.click();
-    pruefe('apply is busy while saving', 'true', anwenden.disabled && anwenden.classList.contains('arbeitet'));
-    await warte(100);
-    pruefe('server hint shows in the row', 'TMDB does not know this id', zeile.querySelector('.csm-zeilen-meldung').textContent);
-    pruefe('apply is usable again', 'false', String(anwenden.disabled));
-    pruefe('error appears as a notice', 'true',
-        /TMDB does not know this id/.test([...d.querySelectorAll('.csm-toast')].map(t => t.textContent).join('|')));
-    w.ApiClient.ajax = echtesAjax;
-
     // Only the newest list answer counts
     let spaet = null;
     w.ApiClient.ajax = function (o) {
         if (/Bestand/.test(o.url) && /suche=alt/.test(o.url)) {
-            return { then: function (a) { spaet = function () { a(Object.assign({}, JSON.parse(JSON.stringify(w.__bestand || {})), { zeilen: [] })); }; return this; } };
+            return { then: function (a) { spaet = function () { a({ seiten: 1, zeilen: [] }); }; return this; } };
         }
         return echtesAjax(o);
     };
@@ -223,22 +195,68 @@ const warte = (ms) => new Promise(r => setTimeout(r, ms));
     await warte(100);
     spaet();
     await warte(50);
-    pruefe('a late answer does not overwrite a newer one', 2, d.querySelectorAll('#bestandBody tr').length);
+    pruefe('a late answer does not overwrite a newer one', 2, d.querySelectorAll('#titelListe .csm-zeile').length);
     w.ApiClient.ajax = echtesAjax;
 
-    // A success notice survives the list reload it triggers
-    d.querySelectorAll('.bestand-box')[0].checked = true;
-    d.querySelectorAll('.bestand-box')[0].dispatchEvent(new w.Event('change', { bubbles: true }));
-    w.ApiClient.ajax = function (o) {
-        if (o.type === 'POST' && /Ignorieren/.test(o.url)) {
-            return { then: function (a) { setTimeout(function () { a({ geaendert: 1, ignoriert: 1 }); }, 0); return this; } };
-        }
-        return echtesAjax(o);
-    };
+    // Bulk ignore
+    const box = d.querySelector('#titelListe .csm-zeile input.box');
+    box.click();
+    pruefe('selection shows bulk actions', 'false', String(d.getElementById('auswahlKnoepfe').hidden));
+    w.__aufrufe.length = 0;
     d.getElementById('btnIgnorieren').click();
+    await warte(100);
+    const ign = posts(/Ignorieren/)[0];
+    pruefe('ignore sends the folder path', '/q/Irgendein Film (2020)', ign && ign.koerper.pfade.join('|'));
+
+    // Sources & targets: draft, validation, save bar
+    tab('quellen').click();
+    await warte(50);
+    const leiste = d.getElementById('speicherLeiste');
+    pruefe('no save bar without changes', 'true', String(leiste.hidden));
+    const katPfad = d.querySelector('#kategorienListe .csm-eintrag input[data-feld="Zielpfad"]');
+    const alterPfad = katPfad.value;
+    katPfad.value = '';
+    katPfad.dispatchEvent(new w.Event('input'));
     await warte(200);
-    pruefe('ignore message stays after the reload', 'true', /on the ignore list/.test(d.getElementById('zuordnungMeldung').textContent));
-    w.ApiClient.ajax = echtesAjax;
+    pruefe('save bar appears', 'false', String(leiste.hidden));
+    pruefe('problem is named', 'true', /folder the links/.test(d.getElementById('speicherText').textContent));
+    pruefe('card is marked', 'true', katPfad.closest('.csm-eintrag').classList.contains('falsch'));
+    w.__aufrufe.length = 0;
+    d.getElementById('btnSpeichern').click();
+    await warte(200);
+    pruefe('no save with a problem', 'false', !!w.__aufrufe.find(a => a.art === 'config'));
+
+    katPfad.value = alterPfad;
+    katPfad.dispatchEvent(new w.Event('input'));
+    await warte(200);
+    pruefe('undoing an edit hides the save bar', 'true', String(leiste.hidden));
+
+    const name = d.querySelector('#quellenListe .csm-eintrag input[data-feld="Name"]');
+    name.value = 'Lokale Platte';
+    name.dispatchEvent(new w.Event('input'));
+    await warte(200);
+    pruefe('dirty marker on the tab', 'false', String(d.getElementById('dirtyQuellen').hidden));
+    const vorher = w.__configAufrufe;
+    d.getElementById('btnSpeichern').click();
+    await warte(300);
+    const gespeichert = w.__aufrufe.find(a => a.art === 'config');
+    pruefe('valid change is saved', 'Lokale Platte', gespeichert && gespeichert.c.Quellen[0].Name);
+    pruefe('unknown source fields travel along', '/alt/filme', gespeichert && gespeichert.c.Quellen[0].FilmePfad);
+    pruefe('configuration is reloaded', 'true', w.__configAufrufe > vorher);
+    pruefe('confirmation appears despite 204', 'true', /saved/i.test(d.getElementById('toasts').textContent));
+
+    // Two sources with the same priority for movies are refused
+    d.getElementById('btnQuelle').click();
+    await warte(50);
+    const karten = d.querySelectorAll('#quellenListe .csm-eintrag');
+    const neu = karten[karten.length - 1];
+    [['Name', 'Zweite'], ['Kennung', 'NAS'], ['Pfad', '/n'], ['Rang', '10']].forEach(([f, v]) => {
+        const e = neu.querySelector('input[data-feld="' + f + '"]');
+        e.value = v; e.dispatchEvent(new w.Event('input'));
+    });
+    await warte(200);
+    pruefe('duplicate priority is reported', 'true', /Priority 10 is also used/.test(neu.textContent));
+    pruefe('no exception error in the page', 'undefined', String(w.__fehler));
 
     console.log(fehler === 0 ? 'PAGE OK' : 'PAGE FAIL (' + fehler + ')');
     process.exit(fehler === 0 ? 0 : 1);
