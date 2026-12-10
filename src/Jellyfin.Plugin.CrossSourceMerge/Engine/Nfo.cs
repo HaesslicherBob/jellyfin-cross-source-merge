@@ -18,7 +18,7 @@ public static class Nfo
                 continue;
             }
 
-            var m = Regex.Match(inhalt, "<title>(.*?)</title>", RegexOptions.Singleline);
+            var m = Muster.Hole("<title>(.*?)</title>", RegexOptions.Singleline).Match(inhalt);
             if (!m.Success)
             {
                 continue;
@@ -49,13 +49,13 @@ public static class Nfo
                 continue;
             }
 
-            var m = Regex.Match(inhalt, @"<(?:tmdbid|tmdb_id|uniqueid[^>]*type=""tmdb""[^>]*)>\s*(\d+)\s*<", RegexOptions.IgnoreCase);
+            var m = Muster.Hole(@"<(?:tmdbid|tmdb_id|uniqueid[^>]*type=""tmdb""[^>]*)>\s*(\d+)\s*<", RegexOptions.IgnoreCase).Match(inhalt);
             if (m.Success && m.Groups[1].Value.Trim('0').Length > 0)
             {
                 return m.Groups[1].Value;
             }
 
-            m = Regex.Match(inhalt, @"\[(?:tmdb|themoviedb)id[=\-](\d+)\]", RegexOptions.IgnoreCase);
+            m = Muster.Hole(@"\[(?:tmdb|themoviedb)id[=\-](\d+)\]", RegexOptions.IgnoreCase).Match(inhalt);
             if (m.Success && m.Groups[1].Value.Trim('0').Length > 0)
             {
                 return m.Groups[1].Value;
@@ -76,7 +76,7 @@ public static class Nfo
                 continue;
             }
 
-            var m = Regex.Match(inhalt, @"<year>\s*(\d{4})\s*</year>", RegexOptions.IgnoreCase);
+            var m = Muster.Hole(@"<year>\s*(\d{4})\s*</year>", RegexOptions.IgnoreCase).Match(inhalt);
             if (m.Success)
             {
                 return m.Groups[1].Value;

@@ -86,6 +86,14 @@ public static class Kategorien
         var standard = Standard(cfg, istSerie)?.Name;
         var erg = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
 
+        // Default category per source: the same for every title, so it is
+        // built once and not again for each of tens of thousands of titles.
+        var ausQuelle = (quellen ?? Array.Empty<QuelleKonfig>())
+            .Where(q => !string.IsNullOrWhiteSpace(q.StandardKategorie))
+            .Where(q => Art(cfg, q.StandardKategorie) is not { } a || a == istSerie)
+            .GroupBy(q => string.IsNullOrWhiteSpace(q.Name) ? q.Kennung : q.Name, StringComparer.Ordinal)
+            .ToDictionary(g2 => g2.Key, g2 => g2.First(), StringComparer.Ordinal);
+
         foreach (var (schluessel, g) in gruppen)
         {
             var namen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -122,12 +130,6 @@ public static class Kategorien
                 // hangs on the source applies: one row per folder, so one
                 // default per folder. Keyed by the unique source name - the tag
                 // may stand for several sources now.
-                var ausQuelle = (quellen ?? Array.Empty<QuelleKonfig>())
-                    .Where(q => !string.IsNullOrWhiteSpace(q.StandardKategorie))
-                    .Where(q => Art(cfg, q.StandardKategorie) is not { } a || a == istSerie)
-                    .GroupBy(q => string.IsNullOrWhiteSpace(q.Name) ? q.Kennung : q.Name, StringComparer.Ordinal)
-                    .ToDictionary(g2 => g2.Key, g2 => g2.First(), StringComparer.Ordinal);
-
                 var gewaehlt = g.Beitraege.Keys
                     .Select(k => ausQuelle.TryGetValue(k, out var qq) ? qq : null)
                     .Where(qq => qq is not null)

@@ -21,17 +21,13 @@ public static class Anwenden
         Ersatzindex? ersatz,
         string? ffmpeg)
     {
-        var liste = plan as IReadOnlyList<PlanEintrag> ?? plan.ToList();
-        if (!nurPlanen)
-        {
-            var mitQuelle = liste.Count(e => e.Quelle is not null);
-            var vorhanden = liste.Count(e => e.Quelle is not null &&
-                (File.Exists(e.Ziel) || Schatten.LinkZiel(e.Ziel) is not null));
-            log.LogInformation("Inventory before writing: {MitQuelle} entries with source, {Vorhanden} of them present in the target",
-                mitQuelle, vorhanden);
-        }
+        // Counted while writing: a separate pass beforehand cost two more
+        // file system calls per entry (one of them through the link onto the
+        // source share) - only for this log line.
+        var mitQuelle = 0;
+        var vorhanden = 0;
 
-        foreach (var eintrag in liste)
+        foreach (var eintrag in plan)
         {
             // Shadow entry: source gone, entry stays as it is.
             if (eintrag.Quelle is null)
@@ -40,10 +36,9 @@ public static class Anwenden
                 continue;
             }
 
-            var quelleVorhanden = DateiVorhanden(eintrag.Quelle);
             if (nurPlanen)
             {
-                if (quelleVorhanden)
+                if (DateiVorhanden(eintrag.Quelle))
                 {
                     bericht.Geplant++;
                 }
@@ -55,6 +50,7 @@ public static class Anwenden
                 continue;
             }
 
+            mitQuelle++;
             try
             {
                 if (Schatten.Geschuetzt(eintrag.Quelle, toteWurzeln) ||
@@ -63,20 +59,32 @@ public static class Anwenden
                     // Dead source: neither check nor replace.
                     if (File.Exists(eintrag.Ziel) || Schatten.LinkZiel(eintrag.Ziel) is not null)
                     {
+                        vorhanden++;
                         bericht.Schatten++;
                         continue;
                     }
                 }
 
                 var zielInfo = new FileInfo(eintrag.Ziel);
-                var istVerweis = zielInfo.LinkTarget is not null;
+                var linkZiel = zielInfo.LinkTarget;
+                var istVerweis = linkZiel is not null;
+                if (istVerweis || zielInfo.Exists)
+                {
+                    vorhanden++;
+                }
 
-                if (istVerweis && SameTarget(zielInfo.LinkTarget!, eintrag.Quelle) && quelleVorhanden)
+                // The usual case on a run: the link is already right. Then the
+                // source is not looked at - it was listed by the scan of this
+                // very run, and a check would be one more call per entry onto
+                // the (often network) source. Were it gone meanwhile, the link
+                // would be left alone anyway.
+                if (istVerweis && SameTarget(linkZiel!, eintrag.Quelle))
                 {
                     bericht.Unveraendert++;
                     continue;
                 }
 
+                var quelleVorhanden = DateiVorhanden(eintrag.Quelle);
                 if (quelleVorhanden)
                 {
                     Zaehle(bericht, istVerweis ? "verweis-anders" : "ziel-fehlt");
@@ -137,6 +145,12 @@ public static class Anwenden
                 bericht.FehlerMelden($"{eintrag.Ziel}: {ex.Message}");
                 log.LogWarning("Entry {Ziel} could not be created: {Fehler}", eintrag.Ziel, ex.Message);
             }
+        }
+
+        if (!nurPlanen)
+        {
+            log.LogInformation("Inventory before writing: {MitQuelle} entries with source, {Vorhanden} of them present in the target",
+                mitQuelle, vorhanden);
         }
     }
 

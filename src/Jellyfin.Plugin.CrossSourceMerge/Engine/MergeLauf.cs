@@ -11,6 +11,9 @@ namespace Jellyfin.Plugin.CrossSourceMerge.Engine;
 public sealed class MergeLauf
 {
     private static readonly SemaphoreSlim Sperre = new(1, 1);
+
+    /// <summary>TMDB searches at the same time (TMDB allows about 40 per second).</summary>
+    private const int TmdbSuchenParallel = 8;
     private readonly ILibraryManager _bibliothek;
     private readonly IApplicationPaths _pfade;
     private readonly ILogger _log;
@@ -650,18 +653,41 @@ public sealed class MergeLauf
             return;
         }
 
-        var suche = new TmdbIndex.Suche(new HttpClient(), cfg.TmdbSchluessel.Trim(), Sprache.Wert(cfg.TmdbSprache));
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        var suche = new TmdbIndex.Suche(http, cfg.TmdbSchluessel.Trim(), Sprache.Wert(cfg.TmdbSprache));
         var offen = gruppen.Values.Where(g => g.TmdbId is null).ToList();
-        foreach (var g in offen)
+
+        // The searches run side by side (as the title lookups in TmdbKatalog
+        // do): one after the other, thousands of titles without an id cost
+        // minutes on every run. The answers are applied afterwards in the
+        // original order, so the result is the same as before.
+        var treffer = new (string Id, string Titel, string? Jahr)?[offen.Count];
+        using (var sperre = new SemaphoreSlim(TmdbSuchenParallel))
         {
-            var jahr = Textregeln.DisplayYear(g.Anzeigename);
-            var treffer = await suche.FindeAsync(Textregeln.Suchtitel(g.Anzeigename), jahr, istSerie, ct).ConfigureAwait(false);
-            if (treffer is null)
+            await Task.WhenAll(offen.Select(async (g, i) =>
+            {
+                await sperre.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    var jahr = Textregeln.DisplayYear(g.Anzeigename);
+                    treffer[i] = await suche.FindeAsync(Textregeln.Suchtitel(g.Anzeigename), jahr, istSerie, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    sperre.Release();
+                }
+            })).ConfigureAwait(false);
+        }
+
+        for (var i = 0; i < offen.Count; i++)
+        {
+            var g = offen[i];
+            if (treffer[i] is null)
             {
                 continue;
             }
 
-            var (id, titel, jahrTreffer) = treffer.Value;
+            var (id, titel, jahrTreffer) = treffer[i]!.Value;
             var bekanntesJahr = jahrTreffer is null ? (int?)null : int.Parse(jahrTreffer, CultureInfo.InvariantCulture);
             index.Merken(id, titel, bekanntesJahr);
 
