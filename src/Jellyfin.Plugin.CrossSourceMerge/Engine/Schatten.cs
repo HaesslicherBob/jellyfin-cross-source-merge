@@ -36,15 +36,12 @@ public static class Schatten
         return tot;
     }
 
-    /// <summary>Reachability check with a time limit. An empty folder counts as unreachable.</summary>
+    /// <summary>Reachability check with a time limit.</summary>
     public static bool Erreichbar(string pfad)
     {
         try
         {
-            // An empty folder is a mount point without its mount (NAS off,
-            // share not mounted): treating it as reachable would read every
-            // title in it as removed.
-            var aufgabe = Task.Run(() => Directory.Exists(pfad) && Directory.EnumerateFileSystemEntries(pfad).Any());
+            var aufgabe = Task.Run(() => Directory.Exists(pfad));
             return aufgabe.Wait(TimeSpan.FromSeconds(ProbeSekunden)) && aufgabe.Result;
         }
         catch (AggregateException)
@@ -175,6 +172,20 @@ public static class Schatten
     }
 
 
+    /// <summary>
+    /// Does the link point at a file of another kind than its name says -
+    /// a ".mkv" whose target is a ".strm", or the other way round? Only the
+    /// link is read. Jellyfin goes by the name: it opens the text of a .strm
+    /// as a video, and the episode does not play although the file behind it
+    /// exists. Two video containers (.mkv name, .mp4 file) are no problem,
+    /// Jellyfin probes the content.
+    /// </summary>
+    public static bool FalscheEndung(string pfad, string linkZiel)
+        => IstStrm(pfad) != IstStrm(linkZiel);
+
+    private static bool IstStrm(string pfad)
+        => string.Equals(Path.GetExtension(pfad), ".strm", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Containers a placeholder can be written as.</summary>
     private static readonly HashSet<string> PlatzhalterEndungen = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -234,7 +245,8 @@ public static class Schatten
 
                 foreach (var f in dateien)
                 {
-                    if (ToterVerweis(f))
+                    var linkZiel = LinkZiel(f);
+                    if (linkZiel is not null && (FalscheEndung(f, linkZiel) || ToterVerweis(f)))
                     {
                         treffer.Add(f);
                     }
@@ -349,58 +361,6 @@ public static class Schatten
         {
             return false;
         }
-    }
-
-    /// <summary>
-    /// Swaps a link into an unreachable source for a placeholder at the same
-    /// path (via <see cref="AttrappeAnlegen"/>). Only the link itself is
-    /// removed - the dead mount is not touched. If no placeholder can be
-    /// written, the link is put back as it was.
-    /// </summary>
-    public static bool AttrappeErsetzen(
-        string ziel,
-        string werkSchluessel,
-        bool istSerie,
-        Zustand zustand,
-        string? ffmpeg,
-        ILogger log)
-    {
-        string? alt;
-        try
-        {
-            alt = new FileInfo(ziel).LinkTarget;
-            if (alt is null)
-            {
-                return false;
-            }
-
-            File.Delete(ziel);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return false;
-        }
-
-        if (AttrappeAnlegen(ziel, werkSchluessel, istSerie, zustand, ffmpeg, log))
-        {
-            return true;
-        }
-
-        try
-        {
-            if (File.Exists(ziel))
-            {
-                File.Delete(ziel);
-            }
-
-            File.CreateSymbolicLink(ziel, alt);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            log.LogWarning("Link {Ziel} could not be restored: {Fehler}", ziel, ex.Message);
-        }
-
-        return false;
     }
 
     /// <summary>

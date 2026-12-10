@@ -181,9 +181,7 @@ if (args.Contains("--kategorien"))
     return ok ? 0 : 1;
 }
 
-// --schatten: dead source - existing links become placeholders at the same
-// path (Jellyfin drops an entry behind a dead link), new ones get one too, and
-// without ffmpeg the link stays and the run says so.
+// --schatten: dead source, existing links stay, only new ones become a placeholder.
 if (args.Contains("--schatten"))
 {
     var log = NullLogger.Instance;
@@ -194,71 +192,53 @@ if (args.Contains("--schatten"))
     Directory.CreateDirectory(Path.Combine(z, "Werk A"));
     File.WriteAllText(Path.Combine(q, "a.mkv"), "a");
     File.WriteAllText(Path.Combine(q, "b.mkv"), "b");
-    File.WriteAllText(Path.Combine(q, "c.srt"), "c");
-    var a = Path.Combine(z, "Werk A", "A - 1 Lokal.mkv");
-    var b = Path.Combine(z, "Werk A", "B - 1 Lokal.mkv");
-    var untertitel = Path.Combine(z, "Werk A", "A - 1 Lokal.srt");
-    File.CreateSymbolicLink(a, Path.Combine(q, "a.mkv"));
-    File.CreateSymbolicLink(b, Path.Combine(q, "b.mkv"));
-    File.CreateSymbolicLink(untertitel, Path.Combine(q, "c.srt"));
+    File.CreateSymbolicLink(Path.Combine(z, "Werk A", "A - 1 Lokal.mkv"), Path.Combine(q, "a.mkv"));
+    File.CreateSymbolicLink(Path.Combine(z, "Werk A", "B - 1 Lokal.mkv"), Path.Combine(q, "b.mkv"));
 
     var zustand = Zustand.Laden(Path.Combine(basis, "zustand.json"));
-    zustand.Merken("movie", "tmdb:4711", 999, new Medienprofil(120, 1280, 720, null, null, null, null), Path.Combine(q, "a.mkv"));
+    zustand.Merken("movie", "tmdb:4711", 999, new Medienprofil(120, 1280, 720, null, null, null, null), "/egal");
 
     // Source disappears.
     Directory.Delete(q, true);
 
     var toteListe = new List<Quelle> { new() { Kennung = "1 Lokal", Art = Quellenart.Nas, Rang = 1, Pfad = q } };
     var tot = Schatten.ToteWurzeln(toteListe, log);
+    Console.WriteLine($"Dead roots: {tot.Count}");
+
     var gefunden = Schatten.Pfade(z, false, tot, log);
-    var ffmpeg = Schatten.Ffmpeg(null);
-    Console.WriteLine($"Dead roots: {tot.Count}, shadow entries: {gefunden.Count}, ffmpeg: {ffmpeg ?? "(not found)"}");
-
-    // Without ffmpeg first: the link must stay and the error must be reported.
-    var ohne = new Laufbericht();
-    Anwenden.Schreiben(gefunden.Keys.Select(p => new PlanEintrag { Ziel = p, Quelle = null }).ToList(),
-        false, ohne, log, zustand, tot, null, null);
-    var ohneOk = ohne.Attrappen == 0 && ohne.FehlerZahl == 2
-        && new FileInfo(a).LinkTarget is not null && new FileInfo(b).LinkTarget is not null
-        && ohne.Fehler.All(f => f.Contains("ffmpeg missing", StringComparison.OrdinalIgnoreCase));
-    Console.WriteLine($"Without ffmpeg: links kept, error reported: {ohneOk}");
-
-    if (ffmpeg is null)
-    {
-        Console.WriteLine(ohneOk ? "SHADOW OK (without ffmpeg: only the error path checked)" : "SHADOW FAIL");
-        Directory.Delete(basis, true);
-        return ohneOk ? 0 : 1;
-    }
+    Console.WriteLine($"Shadow entries: {gefunden.Count}");
 
     var plan = gefunden.Keys.Select(p => new PlanEintrag { Ziel = p, Quelle = null }).ToList();
-    var neu = Path.Combine(z, "Werk Neu", "Neu - 1 Lokal.mkv");
-    plan.Add(new PlanEintrag { Ziel = neu, Quelle = Path.Combine(q, "c.mkv"), WerkKennung = "tmdb:4711" });
+    plan.Add(new PlanEintrag { Ziel = Path.Combine(z, "Werk Neu", "Neu - 1 Lokal.mkv"), Quelle = Path.Combine(q, "c.mkv"), WerkKennung = "tmdb:4711" });
 
     var bericht = new Laufbericht();
+    var ffmpeg = Schatten.Ffmpeg(null);
     Anwenden.Schreiben(plan, false, bericht, log, zustand, tot, null, ffmpeg);
+    Console.WriteLine($"ffmpeg: {ffmpeg ?? "(not found)"}");
+
+    var a = Path.Combine(z, "Werk A", "A - 1 Lokal.mkv");
+    var neu = Path.Combine(z, "Werk Neu", "Neu - 1 Lokal.mkv");
     Console.WriteLine($"Shadow {bericht.Schatten} / placeholders {bericht.Attrappen} / errors {bericht.FehlerZahl}");
+    Console.WriteLine($"Link unchanged: {new FileInfo(a).LinkTarget is not null && new FileInfo(a).LinkTarget!.Contains("quelle")}");
+    Console.WriteLine($"Placeholder present: {File.Exists(neu)}, size {(File.Exists(neu) ? new FileInfo(neu).Length : 0)}");
+    Console.WriteLine($"Placeholder is a regular file: {(File.Exists(neu) && new FileInfo(neu).LinkTarget is null)}");
+    var masse = MediaInfo.Erheben(neu, MediaInfo.Ffprobe(Schatten.Ffmpeg(null)));
+    Console.WriteLine($"Placeholder dimensions: {masse.Breite}x{masse.Hoehe}, {masse.Dauer}s (expected 1280x720, 120s)");
 
-    bool Platzhalter(string pfad) => File.Exists(pfad) && new FileInfo(pfad).LinkTarget is null && Schatten.Brauchbar(pfad);
-    var masse = MediaInfo.Erheben(a, MediaInfo.Ffprobe(ffmpeg));
-    Console.WriteLine($"A placeholder: {Platzhalter(a)}, B placeholder: {Platzhalter(b)}, new placeholder: {Platzhalter(neu)}");
-    Console.WriteLine($"Subtitle link kept: {new FileInfo(untertitel).LinkTarget is not null}");
-    Console.WriteLine($"A dimensions: {masse.Breite}x{masse.Hoehe} (expected 1280x720 from the title's profile)");
-    var alleDa = Platzhalter(a) && Platzhalter(b) && Platzhalter(neu);
-
-    // NAS back: the placeholder is replaced by the link again.
-    Directory.CreateDirectory(q);
-    File.WriteAllText(Path.Combine(q, "a.mkv"), "a");
-    var zurueck = new Laufbericht();
-    Anwenden.Schreiben(new List<PlanEintrag> { new() { Ziel = a, Quelle = Path.Combine(q, "a.mkv"), WerkKennung = "tmdb:4711" } },
-        false, zurueck, log, zustand, new HashSet<string>(), null, ffmpeg);
-    var wieder = new FileInfo(a).LinkTarget == Path.Combine(q, "a.mkv");
-    Console.WriteLine($"Source back: link restored: {wieder}");
-
-    var ok = ohneOk && bericht.Schatten == 3 && bericht.Attrappen == 3 && bericht.FehlerZahl == 0
-        && alleDa
-        && new FileInfo(untertitel).LinkTarget is not null
-        && masse.Breite == 1280 && masse.Hoehe == 720 && wieder;
-    Console.WriteLine(ok ? "SHADOW OK" : "SHADOW FAIL");
+    // Without ffmpeg there is no placeholder. Then the run must *say* it -
+    // a silent failure would be the fault. (On a machine without ffmpeg
+    // the rest cannot be checked; that is a gap of the environment,
+    // not of the plugin.)
+    var ok = ffmpeg is null
+        ? bericht.Schatten == 2 && bericht.Attrappen == 0 && bericht.FehlerZahl == 1
+          && bericht.Fehler.Count == 1 && bericht.Fehler[0].Contains("ffmpeg missing", StringComparison.OrdinalIgnoreCase)
+          && new FileInfo(a).LinkTarget is not null
+        : bericht.Schatten == 2 && bericht.Attrappen == 1 && bericht.FehlerZahl == 0
+          && new FileInfo(a).LinkTarget is not null && File.Exists(neu) && new FileInfo(neu).Length > 0
+          && masse.Breite == 1280 && masse.Hoehe == 720 && masse.Dauer is >= 118 and <= 122;
+    Console.WriteLine(ffmpeg is null
+        ? (ok ? "SHADOW OK (without ffmpeg: the error is reported)" : "SHADOW FAIL")
+        : (ok ? "SHADOW OK" : "SHADOW FAIL"));
     Directory.Delete(basis, true);
     return ok ? 0 : 1;
 }
@@ -708,16 +688,62 @@ Pruefe("IstSample", "true", Textregeln.IstSample("/x/Film/sample/Film.mkv").ToSt
     Pruefe("probe is bounded (<8 s)", "True", (uhr.Elapsed < TimeSpan.FromSeconds(8)).ToString());
     var da = new Quelle { Pfad = Path.GetTempPath() }.Erreichbar();
     Pruefe("existing folder is reachable", "True", da.ToString());
-    var leerOrdner = Path.Combine(Path.GetTempPath(), "csm-leer-" + Guid.NewGuid().ToString("N")[..6]);
-    Directory.CreateDirectory(leerOrdner);
-    Pruefe("empty folder (mount point without its mount) is not reachable", "False",
-        new Quelle { Pfad = leerOrdner }.Erreichbar().ToString());
-    Directory.Delete(leerOrdner);
 }
 
 // Mapping status: an id makes a title mapped, even when the library knows no
 // title for it. Source-only titles carry their id in the folder name and must
 // leave "without mapping" - otherwise every such title stays there for good.
+// A substitute from another source must be of the same kind: an
+// "... - 3 NAS.mkv" that points at a .strm plays the text as a video, the
+// episode is broken although the file behind it exists. An existing link of
+// that kind is taken out again.
+{
+    var basis = Path.Combine(Path.GetTempPath(), "csm-endung-" + Guid.NewGuid().ToString("N")[..6]);
+    var stream = Path.Combine(basis, "stream", "Serie");
+    var nas = Path.Combine(basis, "nas", "Serie");
+    var endungZiel = Path.Combine(basis, "endungZiel", "Serie", "Season 01");
+    Directory.CreateDirectory(stream);
+    Directory.CreateDirectory(nas);
+    Directory.CreateDirectory(endungZiel);
+    var strm4 = Path.Combine(stream, "S01E04.strm");
+    var strm5 = Path.Combine(stream, "S01E05.strm");
+    File.WriteAllText(strm4, "http://example.invalid/4");
+    File.WriteAllText(strm5, "http://example.invalid/5");
+
+    var endungGruppe = new Gruppe { Schluessel = "tmdb:1", Anzeigename = "Serie" };
+    var beitrag = new Quellenbeitrag { Wurzel = stream, Ordner = stream };
+    beitrag.Folgen[(1, 4)] = new List<string> { strm4 };
+    beitrag.Folgen[(1, 5)] = new List<string> { strm5 };
+    endungGruppe.Beitraege["Stream"] = beitrag;
+    var endungQuellen = new List<Quelle>
+    {
+        new() { Name = "Stream", Kennung = "Stream", Art = Quellenart.Stream, Rang = 2, Pfad = Path.Combine(basis, "stream") }
+    };
+    var ersatz = new Ersatzindex(new Dictionary<string, Gruppe> { ["tmdb:1"] = endungGruppe }, endungQuellen);
+
+    // E04: new entry, NAS file missing. E05: an old link that already points at the .strm.
+    var e4 = Path.Combine(endungZiel, "Serie - S01E04 - 3 NAS.mkv");
+    var e5 = Path.Combine(endungZiel, "Serie - S01E05 - 3 NAS.mkv");
+    File.CreateSymbolicLink(e5, strm5);
+    var plan = new List<PlanEintrag>
+    {
+        new() { Ziel = e4, Quelle = Path.Combine(nas, "S01E04.mkv"), WerkKennung = "tmdb:1", IstSerie = true, Staffel = 1, Folge = 4 },
+        new() { Ziel = e5, Quelle = Path.Combine(nas, "S01E05.mkv"), WerkKennung = "tmdb:1", IstSerie = true, Staffel = 1, Folge = 5 }
+    };
+    var bericht = new Laufbericht();
+    var zustandEndung = Zustand.Laden(Path.Combine(basis, "zustand.json"));
+    Anwenden.Schreiben(plan, false, bericht, NullLogger.Instance, zustandEndung, new HashSet<string>(), ersatz, null);
+
+    string Art(string pfad) => new FileInfo(pfad).LinkTarget ?? (File.Exists(pfad) ? "file" : "none");
+    Pruefe(".mkv name gets no .strm substitute", "False", Art(e4).EndsWith(".strm", StringComparison.Ordinal).ToString());
+    Pruefe("old .mkv link onto a .strm is taken out", "False", Art(e5).EndsWith(".strm", StringComparison.Ordinal).ToString());
+    Pruefe("wrong kind counted", "1",
+        (bericht.Gruende.TryGetValue("verweis-falsche-endung", out var nEndung) ? nEndung : 0).ToString());
+    Pruefe("same kind check", "True", Schatten.FalscheEndung("/a/x.mkv", "/b/y.strm").ToString());
+    Pruefe("two video containers are fine", "False", Schatten.FalscheEndung("/a/x.mkv", "/b/y.mp4").ToString());
+    Directory.Delete(basis, true);
+}
+
 Pruefe("status with an id", "zugeordnet", Zuordnungsstatus.StatusFuer("tmdb:68315"));
 Pruefe("status without an id", "ohne-kennung", Zuordnungsstatus.StatusFuer(""));
 Pruefe("source-only title warns about the missing title", "True",

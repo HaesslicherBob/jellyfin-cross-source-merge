@@ -455,13 +455,8 @@ alpha, renaming them now would break the page and any script on your side.
 
 <img src="docs/shadow-library.png" alt="Comparison: a plain symlink into a missing mount loses the episode on the next scan, a shadow placeholder keeps the entry" width="100%">
 
-When a source cannot be reached (NAS off, mount gone, or the mount point is an
-empty folder) every existing entry stays in place, but as a placeholder: a link
-into a missing mount would make Jellyfin drop the episode on its next scan, so
-the run swaps the link for a placeholder at the same path. Only the link itself
-is read, the dead mount is not touched. When the source is back, the next run
-(at the latest after the source check, see `PruefIntervallMinuten`) puts the
-links in again.
+When a source cannot be reached (NAS off, mount gone) every existing entry stays:
+the link is neither checked nor deleted, and the dead mount is not touched.
 
 A title that was never there gets a placeholder: black picture and silent audio,
 but with **the same extension, resolution and runtime as the original** (values

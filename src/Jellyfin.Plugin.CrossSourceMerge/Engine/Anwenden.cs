@@ -35,38 +35,28 @@ public static class Anwenden
         var mitQuelle = 0;
         var vorhanden = 0;
 
-        // Title per source folder, built once and only when a source is down.
-        Dictionary<string, string?>? werke = null;
-
         foreach (var eintrag in plan)
         {
-            // Shadow entry: a link into a source that cannot be reached
-            // right now (NAS off, mount gone). Jellyfin cannot open a link
-            // whose target is gone and drops the episode on its next scan, so
-            // the link is swapped for a placeholder at the same path - the
-            // entry stays the same item in Jellyfin. When the source is back,
-            // the run puts the link in again (target is no link -> replaced).
-            // The dead mount itself is not touched: Schatten.Pfade only read
-            // the link, and nothing here resolves it.
+            // Shadow entry: source gone. A link whose target no longer
+            // exists is not left alone - Jellyfin cannot open it and drops
+            // the episode. Video entries get a placeholder, a stale .strm
+            // (nothing behind it any more) simply goes.
             if (eintrag.Quelle is null)
             {
-                if (!nurPlanen && PlatzhalterEndungen.Contains(Path.GetExtension(eintrag.Ziel)))
+                if (!nurPlanen && Schatten.ToterVerweis(eintrag.Ziel))
                 {
-                    var linkZiel = Schatten.LinkZiel(eintrag.Ziel);
-                    if (linkZiel is not null)
+                    Zaehle(bericht, "verweis-tot");
+                    var endung = Path.GetExtension(eintrag.Ziel);
+                    Ersetzen(eintrag.Ziel, new FileInfo(eintrag.Ziel), true);
+                    if (PlatzhalterEndungen.Contains(endung))
                     {
-                        Zaehle(bericht, "quelle-weg");
-                        werke ??= zustand.WerkeNachOrdner(eintrag.IstSerie ? "series" : "movie", eintrag.IstSerie);
-                        var werk = Zustand.WerkZuPfad(werke, linkZiel, eintrag.IstSerie) ?? eintrag.WerkKennung;
-                        if (Schatten.AttrappeErsetzen(eintrag.Ziel, werk, eintrag.IstSerie, zustand, ffmpeg, log))
+                        if (Schatten.AttrappeAnlegen(eintrag.Ziel, eintrag.WerkKennung, eintrag.IstSerie, zustand, ffmpeg, log))
                         {
                             bericht.Attrappen++;
                         }
                         else
                         {
-                            bericht.FehlerMelden(ffmpeg is null
-                                ? $"Placeholder failed, ffmpeg missing ({Betriebssystem.Programm("ffmpeg")} not found): {eintrag.Ziel}"
-                                : $"Source unreachable, placeholder failed, link kept: {eintrag.Ziel}");
+                            bericht.FehlerMelden($"Dead link could not be replaced: {eintrag.Ziel}");
                         }
                     }
                 }
@@ -144,13 +134,18 @@ public static class Anwenden
                 // Source missing. A link whose target is gone is not left
                 // alone: Jellyfin sees a file, cannot open it and drops the
                 // episode. Rebuild it from another source, else as placeholder.
-                if (istVerweis && Schatten.ToterVerweis(eintrag.Ziel))
+                // The same goes for a link to a file of another kind - an
+                // "... - 3 NAS.mkv" that points at a .strm (an earlier
+                // substitute): the file is there, but Jellyfin opens text as
+                // a video and the episode does not play.
+                var falscheEndung = istVerweis && Schatten.FalscheEndung(eintrag.Ziel, linkZiel!);
+                if (istVerweis && (falscheEndung || Schatten.ToterVerweis(eintrag.Ziel)))
                 {
-                    Zaehle(bericht, "verweis-tot");
+                    Zaehle(bericht, falscheEndung ? "verweis-falsche-endung" : "verweis-tot");
                     var neu = eintrag.IstSerie && ersatz is not null
                         ? ersatz.Fuer(eintrag.WerkKennung, eintrag.Staffel, eintrag.Folge)
                         : null;
-                    if (neu is not null && DateiVorhanden(neu))
+                    if (neu is not null && PasstZu(eintrag.Ziel, neu) && DateiVorhanden(neu))
                     {
                         Ersetzen(eintrag.Ziel, zielInfo, true);
                         File.CreateSymbolicLink(eintrag.Ziel, neu);
@@ -172,6 +167,14 @@ public static class Anwenden
 
                         continue;
                     }
+
+                    if (falscheEndung)
+                    {
+                        // A ".strm" name over a video file: no placeholder
+                        // fits that name, and the link cannot play.
+                        Ersetzen(eintrag.Ziel, zielInfo, true);
+                        continue;
+                    }
                 }
 
                 // An empty container from an earlier run is no placeholder -
@@ -190,7 +193,7 @@ public static class Anwenden
                 var alt = eintrag.IstSerie && ersatz is not null
                     ? ersatz.Fuer(eintrag.WerkKennung, eintrag.Staffel, eintrag.Folge)
                     : null;
-                if (alt is not null && DateiVorhanden(alt))
+                if (alt is not null && PasstZu(eintrag.Ziel, alt) && DateiVorhanden(alt))
                 {
                     var ordner = Path.GetDirectoryName(eintrag.Ziel);
                     if (!string.IsNullOrEmpty(ordner))
@@ -227,6 +230,14 @@ public static class Anwenden
                 mitQuelle, vorhanden);
         }
     }
+
+    /// <summary>
+    /// May a substitute stand under this name? Not a .strm behind a video
+    /// name (or the reverse): the name keeps the extension of the original
+    /// source, and Jellyfin would play the text of the .strm as a video. The
+    /// substitute source has its own entry in the tree anyway.
+    /// </summary>
+    private static bool PasstZu(string ziel, string ersatz) => !Schatten.FalscheEndung(ziel, ersatz);
 
     private static void Zaehle(Laufbericht bericht, string grund)
     {
