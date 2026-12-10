@@ -127,7 +127,7 @@ public static class Betriebssystem
             });
         }
 
-        var sauber = System.Text.RegularExpressions.Regex.Replace(bau.ToString(), @"\s+", " ").Trim();
+        var sauber = Muster.Hole(@"\s+").Replace(bau.ToString(), " ").Trim();
         sauber = sauber.TrimEnd('.', ' ');
         if (sauber.Length == 0)
         {
@@ -151,7 +151,7 @@ public static class Betriebssystem
             return true;
         }
 
-        return System.Text.RegularExpressions.Regex.IsMatch(oben, @"^(COM|LPT)[1-9]$");
+        return Muster.Hole(@"^(COM|LPT)[1-9]$").IsMatch(oben);
     }
 
     private static bool Probe(string ordner)

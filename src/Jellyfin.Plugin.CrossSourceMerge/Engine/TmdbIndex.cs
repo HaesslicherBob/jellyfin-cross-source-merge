@@ -92,7 +92,8 @@ public sealed class TmdbIndex
         private readonly HttpClient _http;
         private readonly string _schluessel;
         private readonly string _sprache;
-        private readonly Dictionary<string, (string Id, string Titel, string? Jahr)?> _zwischenspeicher = new(StringComparer.Ordinal);
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Id, string Titel, string? Jahr)?> _zwischenspeicher = new(StringComparer.Ordinal);
+        private int _abfragen;
 
         /// <summary>New search.</summary>
         public Suche(HttpClient http, string schluessel, string sprache = "de-DE")
@@ -102,8 +103,8 @@ public sealed class TmdbIndex
             _sprache = sprache;
         }
 
-        /// <summary>Number of requests made.</summary>
-        public int Abfragen { get; private set; }
+        /// <summary>Number of requests made. Safe to call from several searches at once.</summary>
+        public int Abfragen => Volatile.Read(ref _abfragen);
 
         /// <summary>Finds id, title and year for name and year, or null.</summary>
         public async Task<(string Id, string Titel, string? Jahr)?> FindeAsync(string name, string? jahr, bool serie, CancellationToken ct)
@@ -115,7 +116,7 @@ public sealed class TmdbIndex
             }
 
             var titel = Textregeln.OhneReleaseTags(name);
-            titel = System.Text.RegularExpressions.Regex.Replace(titel, @"\s*\(\d{4}\)\s*$", string.Empty).Trim();
+            titel = Muster.Hole(@"\s*\(\d{4}\)\s*$").Replace(titel, string.Empty).Trim();
             if (titel.Length == 0)
             {
                 _zwischenspeicher[k] = null;
@@ -130,8 +131,19 @@ public sealed class TmdbIndex
             (string Id, string Titel, string? Jahr)? ergebnis = null;
             try
             {
-                Abfragen++;
-                using var antwort = await _http.GetAsync(url, ct).ConfigureAwait(false);
+                Interlocked.Increment(ref _abfragen);
+                var antwort = await _http.GetAsync(url, ct).ConfigureAwait(false);
+                if ((int)antwort.StatusCode == 429)
+                {
+                    // Several searches run at once now: on the rate limit wait
+                    // once and ask again instead of taking "no match".
+                    antwort.Dispose();
+                    await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+                    Interlocked.Increment(ref _abfragen);
+                    antwort = await _http.GetAsync(url, ct).ConfigureAwait(false);
+                }
+
+                using var _ = antwort;
                 if (antwort.IsSuccessStatusCode)
                 {
                     var daten = await antwort.Content.ReadFromJsonAsync<TmdbAntwort>(cancellationToken: ct).ConfigureAwait(false);

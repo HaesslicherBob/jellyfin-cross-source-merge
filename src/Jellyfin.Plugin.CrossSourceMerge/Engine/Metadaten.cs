@@ -34,14 +34,12 @@ public static class Metadaten
                 return false;
             }
 
-            var titel = System.Text.RegularExpressions.Regex
-                .Replace(anzeigename, @"\s*\[(?:tmdb|tvdb|imdb)id-[0-9a-z]+\]", string.Empty)
+            var titel = Muster.Hole(@"\s*\[(?:tmdb|tvdb|imdb)id-[0-9a-z]+\]").Replace(anzeigename, string.Empty)
                 .Trim();
             var jahr = Textregeln.DisplayYear(anzeigename);
 
             // The year stands on its own line, not in the title.
-            titel = System.Text.RegularExpressions.Regex
-                .Replace(titel, @"\s*\(\d{4}\)\s*$", string.Empty)
+            titel = Muster.Hole(@"\s*\(\d{4}\)\s*$").Replace(titel, string.Empty)
                 .Trim();
             if (titel.Length == 0)
             {
@@ -123,7 +121,7 @@ public static class Metadaten
             }
 
             var text = File.ReadAllText(datei);
-            var m = Regex.Match(text, @"<year>\s*(\d{4})\s*</year>");
+            var m = Muster.Hole(@"<year>\s*(\d{4})\s*</year>").Match(text);
             if (!m.Success || m.Groups[1].Value == richtig)
             {
                 return false;

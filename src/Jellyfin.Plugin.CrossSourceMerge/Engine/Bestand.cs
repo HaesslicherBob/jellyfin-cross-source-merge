@@ -285,6 +285,7 @@ public static class Bestand
 
         var zeilen = new List<Zeile>();
         var ohneMedium = 0;
+        var handSuche = Zustand.HandSuche(zustand.Zuordnungen);
         foreach (var q in MergeLauf.Quellen(cfg, serie))
         {
             var scan = Scan(q, serie, log);
@@ -296,7 +297,7 @@ public static class Bestand
                 var pfad = roh.Pfad;
                 var name = roh.Name;
                 var medium = roh.Medium;
-                var hand = Zustand.Hand(zustand.Zuordnungen, pfad);
+                var hand = handSuche(pfad);
                 var lesen = roh.Gelesen;
 
                 var zeile = new Zeile
@@ -408,15 +409,15 @@ public static class Bestand
             text = text.Replace('_', ' ');
         }
 
-        text = Regex.Replace(text, @"\s+", " ").Trim();
+        text = Muster.Hole(@"\s+").Replace(text, " ").Trim();
 
         // Markers that say nothing about the movie.
-        text = Regex.Replace(text, @"\s+(?:NEU|DE|GER|German)$", string.Empty, RegexOptions.IgnoreCase).Trim();
+        text = Muster.Hole(@"\s+(?:NEU|DE|GER|German)$", RegexOptions.IgnoreCase).Replace(text, string.Empty).Trim();
         var jahrText = Textregeln.DisplayYear(text);
         var titel = Textregeln.TitelOhneAnhang(text);
         if (jahrText is not null)
         {
-            titel = Regex.Replace(titel, @"[\s\-_.]+" + jahrText + @"$", string.Empty).Trim();
+            titel = Muster.Hole(@"[\s\-_.]+" + jahrText + @"$").Replace(titel, string.Empty).Trim();
         }
 
         titel = Textregeln.NameSaeubern(titel);

@@ -79,6 +79,59 @@ public sealed class Zustand
     }
 
     /// <summary>
+    /// The same lookup as <see cref="Hand"/>, built once for a whole scan.
+    /// <see cref="Hand"/> searches every mapping by trailing name when the
+    /// path itself is not a key - for every folder that has no mapping, i.e.
+    /// almost all of them. With thousands of folders and thousands of
+    /// mappings that was folders x mappings string comparisons.
+    /// </summary>
+    public static Func<string?, Zuordnung?> HandSuche(IReadOnlyDictionary<string, Zuordnung>? zuordnungen)
+    {
+        if (zuordnungen is null || zuordnungen.Count == 0)
+        {
+            return _ => null;
+        }
+
+        // First entry per trailing name wins, as in the loop of Hand.
+        var nachName = new Dictionary<string, Zuordnung>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (schluessel, eintrag) in zuordnungen)
+        {
+            var n = Path.GetFileName(schluessel.TrimEnd('/', '\\'));
+            if (!string.IsNullOrEmpty(n))
+            {
+                nachName.TryAdd(n, eintrag);
+            }
+        }
+
+        return pfad =>
+        {
+            if (string.IsNullOrWhiteSpace(pfad))
+            {
+                return null;
+            }
+
+            var sauber = pfad.TrimEnd('/', '\\');
+            if (zuordnungen.TryGetValue(sauber, out var direkt))
+            {
+                return direkt;
+            }
+
+            var name = Path.GetFileName(sauber);
+            if (string.IsNullOrEmpty(name))
+            {
+                return null;
+            }
+
+            if (zuordnungen.TryGetValue(name, out var kurz))
+            {
+                return kurz;
+            }
+
+            return nachName.TryGetValue(name, out var ueberName) ? ueberName : null;
+        };
+    }
+
+    /// <summary>
     /// Source folders the user put on the ignore list (full paths). They are
     /// not written into the target tree; existing entries become orphans and
     /// move to '&lt;target&gt;-alt' like any other orphan.

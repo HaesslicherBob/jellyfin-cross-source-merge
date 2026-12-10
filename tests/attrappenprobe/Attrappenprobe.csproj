@@ -14,6 +14,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Textregeln.cs" />
+    <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Muster.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Nfo.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Modelle.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.CrossSourceMerge/Engine/Scannen.cs" />

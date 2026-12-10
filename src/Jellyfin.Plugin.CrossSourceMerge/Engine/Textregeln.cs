@@ -87,15 +87,15 @@ public static partial class Textregeln
         n = sb.ToString().ToLowerInvariant();
 
         // 2. Separators FIRST: '.' and '_' separate words.
-        n = Regex.Replace(n, "[._]+", " ");
+        n = Muster.Hole("[._]+").Replace(n, " ");
 
         // 3. Strip id tags, REMEMBER the year instead of dropping it - otherwise
         //    remakes collapse ('Aladdin (1992)' == 'Aladdin (2019)').
-        n = Regex.Replace(n, @"\s*\[[a-z]+id[=\-]\d+\]", string.Empty);
+        n = Muster.Hole(@"\s*\[[a-z]+id[=\-]\d+\]").Replace(n, string.Empty);
 
         // Strip the language code 'DE' BEFORE the year detection
-        n = Regex.Replace(n, @"\s+de\s*$", string.Empty);
-        n = Regex.Replace(n, @"\s+de\s*(?=\(\d{4}\))", " ");
+        n = Muster.Hole(@"\s+de\s*$").Replace(n, string.Empty);
+        n = Muster.Hole(@"\s+de\s*(?=\(\d{4}\))").Replace(n, " ");
 
         var jahr = DisplayYear(n);
 
@@ -103,20 +103,20 @@ public static partial class Textregeln
         // keeps its '2049'.
         if (jahr is not null)
         {
-            n = Regex.Replace(n, @"\(" + Regex.Escape(jahr) + @"\)", " ");
-            n = Regex.Replace(n, @"(?<=\s)" + Regex.Escape(jahr) + @"(?=\s|$)", " ");
+            n = Muster.Hole(@"\(" + Regex.Escape(jahr) + @"\)").Replace(n, " ");
+            n = Muster.Hole(@"(?<=\s)" + Regex.Escape(jahr) + @"(?=\s|$)").Replace(n, " ");
         }
 
         // 4. Join apostrophes: "Wayne's" -> 'waynes'
-        n = Regex.Replace(n, "['\u2019`]", string.Empty);
+        n = Muster.Hole("['\u2019`]").Replace(n, string.Empty);
 
         // 5. Remaining special characters
-        n = Regex.Replace(n, "[^a-z0-9]+", " ");
-        n = Regex.Replace(n, @"\s+", " ").Trim();
+        n = Muster.Hole("[^a-z0-9]+").Replace(n, " ");
+        n = Muster.Hole(@"\s+").Replace(n, " ").Trim();
 
         // 6. Strip the status word 'NEU' when it stands on its own
-        n = Regex.Replace(n, @"(^|\s)neu(?=\s|$)", " ");
-        n = Regex.Replace(n, @"\s+", " ").Trim();
+        n = Muster.Hole(@"(^|\s)neu(?=\s|$)").Replace(n, " ");
+        n = Muster.Hole(@"\s+").Replace(n, " ").Trim();
 
         // Re-attach the year - different years stay separate.
         // Deliberately NO article removal: 'Der Blade Runner (1982)' became
@@ -145,7 +145,7 @@ public static partial class Textregeln
         var titel = (name ?? string.Empty).Trim();
         while (true)
         {
-            var ohneStatus = Regex.Replace(titel, @"\s+(NEU|NEW|DE|GER|HD|UHD|4K)$", string.Empty).Trim();
+            var ohneStatus = Muster.Hole(@"\s+(NEU|NEW|DE|GER|HD|UHD|4K)$").Replace(titel, string.Empty).Trim();
             if (!string.Equals(ohneStatus, titel, StringComparison.Ordinal))
             {
                 titel = ohneStatus;
@@ -172,14 +172,14 @@ public static partial class Textregeln
         var rest = (name ?? string.Empty).Trim();
         while (true)
         {
-            var j = Regex.Match(rest, @"\s*\((\d{4})\)\s*$");
+            var j = Muster.Hole(@"\s*\((\d{4})\)\s*$").Match(rest);
             if (j.Success)
             {
                 rest = rest[..j.Index].TrimEnd();
                 continue;
             }
 
-            var k = Regex.Match(rest, @"\s*\[(?:tmdb|tvdb|imdb)id-[0-9a-z]+\]\s*$", RegexOptions.IgnoreCase);
+            var k = Muster.Hole(@"\s*\[(?:tmdb|tvdb|imdb)id-[0-9a-z]+\]\s*$", RegexOptions.IgnoreCase).Match(rest);
             if (k.Success)
             {
                 rest = rest[..k.Index].TrimEnd();
@@ -196,7 +196,7 @@ public static partial class Textregeln
     /// </summary>
     public static bool HatJahr(string? titel, string? jahr)
         => !string.IsNullOrWhiteSpace(jahr)
-           && Regex.IsMatch(titel ?? string.Empty, @"\(" + Regex.Escape(jahr!) + @"\)");
+           && Muster.Hole(@"\(" + Regex.Escape(jahr!) + @"\)").IsMatch(titel ?? string.Empty);
 
     /// <summary>
     /// Removes the year that sits inside the title - for names where the year
@@ -210,8 +210,8 @@ public static partial class Textregeln
             return t;
         }
 
-        var ohne = Regex.Replace(t, @"\s*\(" + Regex.Escape(jahr!) + @"\)", string.Empty);
-        return Regex.Replace(ohne, @"\s+", " ").Trim();
+        var ohne = Muster.Hole(@"\s*\(" + Regex.Escape(jahr!) + @"\)").Replace(t, string.Empty);
+        return Muster.Hole(@"\s+").Replace(ohne, " ").Trim();
     }
 
     /// <summary>
@@ -231,8 +231,8 @@ public static partial class Textregeln
             return ganz;
         }
 
-        var k = Regex.Match(ganz, @"\[((tmdb|tvdb|imdb)id-([0-9a-z]+))\]", RegexOptions.IgnoreCase);
-        var j = Regex.Match(ganz, @"\((\d{4})\)");
+        var k = Muster.Hole(@"\[((tmdb|tvdb|imdb)id-([0-9a-z]+))\]", RegexOptions.IgnoreCase).Match(ganz);
+        var j = Muster.Hole(@"\((\d{4})\)").Match(ganz);
 
         if (!k.Success)
         {
@@ -269,7 +269,7 @@ public static partial class Textregeln
     /// <summary>Does the name carry at least two release tags?</summary>
     public static bool IstReleaseName(string name)
     {
-        var teile = Regex.Split(name.ToLowerInvariant(), @"[.\s_\-\[\]()]+");
+        var teile = Muster.Hole(@"[.\s_\-\[\]()]+").Split(name.ToLowerInvariant());
         var treffer = teile.Count(t => ReleaseTags.Contains(t));
         return treffer >= 2;
     }
@@ -284,15 +284,15 @@ public static partial class Textregeln
 
         string? jahr = null;
         var rest = name;
-        var m = Regex.Match(name, @"\((\d{4})\)\s*$");
+        var m = Muster.Hole(@"\((\d{4})\)\s*$").Match(name);
         if (m.Success)
         {
             jahr = m.Groups[1].Value;
             rest = name[..m.Index].Trim();
         }
 
-        rest = Regex.Replace(rest, "[._]+", " ");
-        var kandidaten = Regex.Split(rest, @"\s+");
+        rest = Muster.Hole("[._]+").Replace(rest, " ");
+        var kandidaten = Muster.Hole(@"\s+").Split(rest);
 
         // Cut off from the first release tag onward
         var ende = kandidaten.Length;
@@ -306,13 +306,13 @@ public static partial class Textregeln
         }
 
         var titel = string.Join(' ', kandidaten.Take(ende)).Trim(' ', '-', '_');
-        titel = Regex.Replace(titel, @"\s+", " ").Trim();
+        titel = Muster.Hole(@"\s+").Replace(titel, " ").Trim();
 
         // Remove the year from the title - it only belongs in the parentheses.
         // For 'Hundreds of Beavers 2022 ... (2024)' the years differ;
         // then the year from the file name applies (2022, the real year).
         string? jahrImTitel = null;
-        var m2 = Regex.Match(titel, @"\s+((?:19|20)\d{2})\s*$");
+        var m2 = Muster.Hole(@"\s+((?:19|20)\d{2})\s*$").Match(titel);
         if (m2.Success)
         {
             jahrImTitel = m2.Groups[1].Value;
@@ -331,14 +331,14 @@ public static partial class Textregeln
     /// <summary>Year from '(1974)' or a free-standing year at the end of the title.</summary>
     public static string? DisplayYear(string name)
     {
-        var bereinigt = Regex.Replace(name, @"\s+de\s*$", string.Empty, RegexOptions.IgnoreCase);
-        var m = Regex.Match(bereinigt, @"\((\d{4})\)");
+        var bereinigt = Muster.Hole(@"\s+de\s*$", RegexOptions.IgnoreCase).Replace(name, string.Empty);
+        var m = Muster.Hole(@"\((\d{4})\)").Match(bereinigt);
         if (m.Success)
         {
             return m.Groups[1].Value;
         }
 
-        m = Regex.Match(bereinigt.Trim(), @"[\s\-_]+((?:19|20)\d{2})$");
+        m = Muster.Hole(@"[\s\-_]+((?:19|20)\d{2})$").Match(bereinigt.Trim());
         return m.Success ? m.Groups[1].Value : null;
     }
 
@@ -349,20 +349,20 @@ public static partial class Textregeln
     /// </summary>
     public static string Canonical(string name)
     {
-        var mTag = Regex.Match(name, @"\s*\[((?:tmdb|tvdb|imdb)id-[0-9a-z]+)\]\s*$", RegexOptions.IgnoreCase);
+        var mTag = Muster.Hole(@"\s*\[((?:tmdb|tvdb|imdb)id-[0-9a-z]+)\]\s*$", RegexOptions.IgnoreCase).Match(name);
         var tag = mTag.Success ? $" [{mTag.Groups[1].Value}]" : string.Empty;
 
         name = OhneReleaseTags(name);
-        var clean = Regex.Replace(name, @"\s*\[[a-z]+id[=\-]\d+\]", string.Empty).Trim();
+        var clean = Muster.Hole(@"\s*\[[a-z]+id[=\-]\d+\]").Replace(name, string.Empty).Trim();
 
         // Underscores are separators, not hyphens
         clean = clean.Replace('_', ' ').Trim();
-        clean = Regex.Replace(clean, @"\s+", " ");
+        clean = Muster.Hole(@"\s+").Replace(clean, " ");
 
         // DE CASE WITHOUT PARENTHESES: 'Movie 2024 DE' -> 'Movie (2024)'
-        clean = Regex.Replace(clean, @"\(((?:19|20)\d{2})\)\s+DE\s*$", "($1)");
+        clean = Muster.Hole(@"\(((?:19|20)\d{2})\)\s+DE\s*$").Replace(clean, "($1)");
 
-        var mOhne = Regex.Match(clean, @"[\s\-.]+((?:19|20)\d{2})\s+DE\s*$");
+        var mOhne = Muster.Hole(@"[\s\-.]+((?:19|20)\d{2})\s+DE\s*$").Match(clean);
         if (mOhne.Success)
         {
             var j = mOhne.Groups[1].Value;
@@ -378,12 +378,12 @@ public static partial class Textregeln
 
         // Strip the language code 'DE' directly before the year parentheses -
         // only when it stands alone ('Deutschland (2019)' stays intact).
-        clean = Regex.Replace(clean, @"\s+DE\s*(?=\(" + Regex.Escape(y) + @"\))", " ");
+        clean = Muster.Hole(@"\s+DE\s*(?=\(" + Regex.Escape(y) + @"\))").Replace(clean, " ");
 
         // DOUBLE YEAR: remove the number before the parentheses only when it
         // EXACTLY matches the year inside the parentheses.
-        clean = Regex.Replace(clean, @"[\s\-_.]+" + Regex.Escape(y) + @"\s*(?=\(" + Regex.Escape(y) + @"\))", " ");
-        clean = Regex.Replace(clean, @"\s+", " ").Trim();
+        clean = Muster.Hole(@"[\s\-_.]+" + Regex.Escape(y) + @"\s*(?=\(" + Regex.Escape(y) + @"\))").Replace(clean, " ");
+        clean = Muster.Hole(@"\s+").Replace(clean, " ").Trim();
 
         if (clean.Contains($"({y})", StringComparison.Ordinal))
         {
@@ -391,7 +391,7 @@ public static partial class Textregeln
         }
 
         // The year stood only as a number at the end ('Heidi - 1974'): add parentheses
-        clean = Regex.Replace(clean, @"[\s\-_]+" + Regex.Escape(y) + @"\s*$", string.Empty).Trim();
+        clean = Muster.Hole(@"[\s\-_]+" + Regex.Escape(y) + @"\s*$").Replace(clean, string.Empty).Trim();
         return $"{clean} ({y}){tag}";
     }
 
@@ -408,7 +408,7 @@ public static partial class Textregeln
             var titel = Nfo.Titel(pfad);
             if (!string.IsNullOrWhiteSpace(titel))
             {
-                titel = Regex.Replace(titel.Trim(), @"\s*\(\d{4}\)\s*$", string.Empty).Trim();
+                titel = Muster.Hole(@"\s*\(\d{4}\)\s*$").Replace(titel.Trim(), string.Empty).Trim();
                 if (titel.Length > 0)
                 {
                     return jahr is null ? titel : $"{titel} ({jahr})";
@@ -423,7 +423,7 @@ public static partial class Textregeln
     public static string NameSaeubern(string titel)
     {
         var t = (titel ?? string.Empty).Replace('/', '-').Replace("\0", string.Empty, StringComparison.Ordinal);
-        t = Regex.Replace(t, @"\s+", " ").Trim();
+        t = Muster.Hole(@"\s+").Replace(t, " ").Trim();
         t = t.Trim('.');
 
         // Whatever this system does not allow in a file name is removed here:
@@ -440,14 +440,14 @@ public static partial class Textregeln
     public static string OhneNullkennung(string? name)
     {
         var roh = (name ?? string.Empty).Trim();
-        var k = Regex.Match(roh, @"\s*\[(?:tmdb|tvdb|imdb)id-0*\]\s*$", RegexOptions.IgnoreCase);
+        var k = Muster.Hole(@"\s*\[(?:tmdb|tvdb|imdb)id-0*\]\s*$", RegexOptions.IgnoreCase).Match(roh);
         // Only the tag goes: TitelOhneAnhang would strip the year as well.
         return k.Success ? roh[..k.Index].TrimEnd() : roh;
     }
 
     public static string? TmdbAusNamen(string name)
     {
-        var m = Regex.Match(name, @"\[(?:tmdb|themoviedb)id[=\-](\d+)\]", RegexOptions.IgnoreCase);
+        var m = Muster.Hole(@"\[(?:tmdb|themoviedb)id[=\-](\d+)\]", RegexOptions.IgnoreCase).Match(name);
         if (!m.Success)
         {
             return null;
@@ -461,7 +461,7 @@ public static partial class Textregeln
     /// <summary>Season and episodes from a file name ('S01E02', 'S01E02E03').</summary>
     public static (int Staffel, int[] Folgen)? SeKey(string dateiname)
     {
-        var m = Regex.Match(dateiname, @"[Ss](\d{1,2})[Ee](\d{1,3})(?:[Ee](\d{1,3}))?");
+        var m = Muster.Hole(@"[Ss](\d{1,2})[Ee](\d{1,3})(?:[Ee](\d{1,3}))?").Match(dateiname);
         if (!m.Success)
         {
             return null;
@@ -487,19 +487,19 @@ public static partial class Textregeln
         }
 
         var stamm = Path.GetFileNameWithoutExtension(pfad).ToLowerInvariant();
-        return Regex.IsMatch(stamm, @"(^|[\.\-_])sample([\.\-_]|$)");
+        return Muster.Hole(@"(^|[\.\-_])sample([\.\-_]|$)").IsMatch(stamm);
     }
 
     /// <summary>Year from a series folder name, also with suffixes behind it.</summary>
     public static string? SerienJahr(string name)
     {
-        var treffer = Regex.Matches(name, @"\((\d{4})\)");
+        var treffer = Muster.Hole(@"\((\d{4})\)").Matches(name);
         if (treffer.Count > 0)
         {
             return treffer[^1].Groups[1].Value;
         }
 
-        var m = Regex.Match(name, @"(?:^|[\s.])(\d{4})(?:$|[\s.])");
+        var m = Muster.Hole(@"(?:^|[\s.])(\d{4})(?:$|[\s.])").Match(name);
         return m.Success ? m.Groups[1].Value : null;
     }
 
@@ -517,8 +517,8 @@ public static partial class Textregeln
 
         var n = Norm(UmlautDe(name));
         var jahr = SerienJahr(name);
-        n = Regex.Replace(n, @"\s*\(\d{4}\)\s*$", string.Empty);
-        n = Regex.Replace(n, @"\s+\d{4}$", string.Empty).Trim();
+        n = Muster.Hole(@"\s*\(\d{4}\)\s*$").Replace(n, string.Empty);
+        n = Muster.Hole(@"\s+\d{4}$").Replace(n, string.Empty).Trim();
         return jahr is null ? n : $"{n}#{jahr}";
     }
 }

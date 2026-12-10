@@ -25,6 +25,7 @@ public static class Scannen
     {
         var gruppen = new Dictionary<string, Gruppe>(StringComparer.Ordinal);
         var notnagel = new List<(string Name, string Pfad, Quelle Q, string Datei)>();
+        var handSuche = Zustand.HandSuche(zuordnungen);
 
         foreach (var q in quellen)
         {
@@ -67,7 +68,10 @@ public static class Scannen
                 string? verweis = null;
                 long verweisGroesse = -1;
 
-                foreach (var datei in Dateien(ordner))
+                // Read the folder once: the id search below needs the same
+                // list and walked the whole folder a second time before.
+                var alleDateien = Dateien(ordner).ToList();
+                foreach (var datei in alleDateien)
                 {
                     var endung = Path.GetExtension(datei).ToLowerInvariant();
                     if (q.Art == Quellenart.Stream && endung != ".strm")
@@ -123,7 +127,7 @@ public static class Scannen
                     continue;
                 }
 
-                var tid = KennungFuer(name, ordner, index, zuordnungen);
+                var tid = KennungFuer(name, ordner, index, handSuche, alleDateien);
                 var schluessel = tid is null ? Textregeln.Norm(name) : "tmdb:" + tid;
                 var anzeige = ZielName(tid, Textregeln.DisplayName(name, ordner), index, zusatz);
 
@@ -167,7 +171,7 @@ public static class Scannen
         // Fallback: only movies that would otherwise not appear at all.
         foreach (var (name, pfad, q, datei) in notnagel)
         {
-            var tid = KennungFuer(name, pfad, index, zuordnungen);
+            var tid = KennungFuer(name, pfad, index, handSuche, null);
             var schluessel = tid is null ? Textregeln.Norm(name) : "tmdb:" + tid;
             if (gruppen.ContainsKey(schluessel))
             {
@@ -201,6 +205,7 @@ public static class Scannen
     {
         var gruppen = new Dictionary<string, Gruppe>(StringComparer.Ordinal);
         var notnagelSerien = new List<(string Schluessel, string Kennung, Quellenbeitrag Beitrag)>();
+        var handSuche = Zustand.HandSuche(zuordnungen);
 
         foreach (var q in quellen)
         {
@@ -235,7 +240,7 @@ public static class Scannen
                     continue;
                 }
 
-                var hand = Handzuordnung(ordner, zuordnungen);
+                var hand = Handzuordnung(ordner, handSuche);
                 var schluessel = hand is null ? Textregeln.SerienKey(name) : (Textregeln.IstFremd(hand) ? hand : "tmdb:" + hand);
                 if (!gruppen.TryGetValue(schluessel, out var g))
                 {
@@ -258,12 +263,12 @@ public static class Scannen
                 }
 
                 // Pull in the year if the own name carries none
-                if (!Regex.IsMatch(g.Anzeigename, @"\(\d{4}\)"))
+                if (!Muster.Hole(@"\(\d{4}\)").IsMatch(g.Anzeigename))
                 {
                     var jahr = Textregeln.SerienJahr(name);
                     if (jahr is not null)
                     {
-                        var basis = Regex.Replace(g.Anzeigename, @"\s*\(\d{4}\)", string.Empty).Trim();
+                        var basis = Muster.Hole(@"\s*\(\d{4}\)").Replace(g.Anzeigename, string.Empty).Trim();
                         g.Anzeigename = $"{basis} ({jahr})";
                     }
                 }
@@ -487,9 +492,10 @@ public static class Scannen
         string name,
         string ordner,
         TmdbIndex index,
-        IReadOnlyDictionary<string, Zuordnung>? zuordnungen)
+        Func<string?, Zuordnung?> handSuche,
+        IReadOnlyList<string>? dateien)
     {
-        var hand = Handzuordnung(ordner, zuordnungen);
+        var hand = Handzuordnung(ordner, handSuche);
         if (hand is not null)
         {
             return hand;
@@ -508,7 +514,7 @@ public static class Scannen
         }
 
         var gefunden = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var datei in Dateien(ordner))
+        foreach (var datei in dateien ?? Dateien(ordner))
         {
             var k = Textregeln.TmdbAusNamen(Path.GetFileName(datei));
             if (k is not null)
@@ -529,15 +535,15 @@ public static class Scannen
     }
 
     /// <summary>Manual mapping of a source folder from the stored map.</summary>
-    private static string? Handzuordnung(string ordner, IReadOnlyDictionary<string, Zuordnung>? zuordnungen)
+    private static string? Handzuordnung(string ordner, Func<string?, Zuordnung?> handSuche)
     {
-        if (zuordnungen is null || string.IsNullOrWhiteSpace(ordner))
+        if (string.IsNullOrWhiteSpace(ordner))
         {
             return null;
         }
 
-        // The inventory mixes full paths and bare folder names - Zustand.Hand
+        // The inventory mixes full paths and bare folder names - the lookup
         // tries both, so a manual mapping always has an effect.
-        return Textregeln.Kennung(Zustand.Hand(zuordnungen, ordner));
+        return Textregeln.Kennung(handSuche(ordner));
     }
 }
