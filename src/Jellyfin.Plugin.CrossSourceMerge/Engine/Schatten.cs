@@ -144,6 +144,176 @@ public static class Schatten
         return treffer;
     }
 
+    /// <summary>
+    /// Is the entry a link whose target no longer exists? Jellyfin counts
+    /// such an entry as a file it cannot open and drops the episode, so the
+    /// title looks missing although its name is in the tree.
+    /// </summary>
+    public static bool ToterVerweis(string pfad)
+    {
+        try
+        {
+            // FileInfo.Exists is unreliable here: on some file systems it
+            // reports true for a link whose target is gone. Resolving the
+            // link is explicit and says exactly what we need.
+            var info = new FileInfo(pfad);
+            if (info.LinkTarget is null)
+            {
+                return false;
+            }
+
+            var aufgeloest = File.ResolveLinkTarget(pfad, true);
+            return aufgeloest is null || !aufgeloest.Exists;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+
+    /// <summary>Containers a placeholder can be written as.</summary>
+    private static readonly HashSet<string> PlatzhalterEndungen = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".ogm"
+    };
+
+    /// <summary>
+    /// Every entry in the target tree whose link target is gone. A source that
+    /// is there is trusted: if the file is missing, it was really removed (a
+    /// rebuilt filter folder, a title that left a share) and not a mount that
+    /// is down - dead roots are skipped.
+    /// </summary>
+    public static List<string> ToteVerweise(string wurzel, bool istSerie)
+    {
+        var treffer = new List<string>();
+        if (!Directory.Exists(wurzel))
+        {
+            return treffer;
+        }
+
+        string[] werk;
+        try
+        {
+            werk = Directory.GetDirectories(wurzel);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return treffer;
+        }
+
+        foreach (var ordner in werk)
+        {
+            var unter = new List<string> { ordner };
+            if (istSerie)
+            {
+                try
+                {
+                    unter.AddRange(Directory.GetDirectories(ordner));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
+            }
+
+            foreach (var u in unter)
+            {
+                IEnumerable<string> dateien;
+                try
+                {
+                    dateien = Directory.GetFiles(u);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                foreach (var f in dateien)
+                {
+                    if (ToterVerweis(f))
+                    {
+                        treffer.Add(f);
+                    }
+                }
+            }
+        }
+
+        return treffer;
+    }
+
+    /// <summary>
+    /// Replaces entries whose file is gone: video entries get a placeholder,
+    /// a stale .strm simply goes. Jellyfin drops an episode whose file cannot
+    /// be opened, so without this a title looks missing while its name is in
+    /// the tree. Sources that are unreachable are left alone.
+    /// </summary>
+    public static int ToteVerweiseErsetzen(
+        string wurzel,
+        bool istSerie,
+        IReadOnlyList<Quelle> quellen,
+        IReadOnlySet<string> tot,
+        Zustand zustand,
+        string? ffmpeg,
+        Laufbericht bericht,
+        ILogger log)
+    {
+        var lebend = quellen
+            .Select(q => q.Pfad)
+            .Where(p => !Geschuetzt(p, tot))
+            .ToList();
+        if (lebend.Count == 0)
+        {
+            return 0;
+        }
+
+        var gefunden = ToteVerweise(wurzel, istSerie);
+        log.LogInformation("Dead link check {Wurzel}: {Gefunden} links, sources {Quellen}", wurzel, gefunden.Count, string.Join(", ", lebend));
+
+        var n = 0;
+        foreach (var f in gefunden)
+        {
+            var ziel = LinkZiel(f);
+            if (ziel is null || Geschuetzt(ziel, tot))
+            {
+                continue;
+            }
+
+            if (!lebend.Any(q => ziel.StartsWith(q, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var endung = Path.GetExtension(f);
+            var ordnerPfad = istSerie
+                ? Path.GetDirectoryName(Path.GetDirectoryName(f))
+                : Path.GetDirectoryName(f);
+
+            try
+            {
+                File.Delete(f);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            n++;
+            if (PlatzhalterEndungen.Contains(endung) &&
+                AttrappeAnlegen(f, Path.GetFileName(ordnerPfad ?? string.Empty), istSerie, zustand, ffmpeg, log))
+            {
+                bericht.Attrappen++;
+            }
+        }
+
+        if (n > 0)
+        {
+            log.LogInformation("Broken links replaced: {Anzahl} in {Wurzel}", n, wurzel);
+        }
+
+        return n;
+    }
+
     /// <summary>Target of a link, otherwise null.</summary>
     public static string? LinkZiel(string pfad)
     {

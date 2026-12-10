@@ -168,8 +168,9 @@ Details that matter in practice:
 | --- | --- |
 | Entry missing, source present | Symlink is created (`.strm` fallback if links are not supported). |
 | Entry present, same source | Nothing - size and target are compared, the entry is counted as *unchanged*. |
-| Source missing, entry present | The entry **stays**, counted as *shadow*. A dead link is better for Jellyfin than a vanished title. |
+| Source missing, entry present | The entry **stays**, counted as *shadow* - but only as long as its link still resolves. |
 | Source missing, nothing there yet | A small placeholder is written (2 s, black image), so the title stays visible and Jellyfin still reports it as missing. |
+| Link whose target is gone | A source that is there is trusted: the file was really removed, not a mount that is down. The link is rebuilt from another source, else replaced by a placeholder; a stale `.strm` is deleted. Jellyfin cannot open a file behind a dead link and drops the episode, so such an entry is what makes a season look missing although its name is in the tree. Dead roots (unreachable sources) are never touched. |
 | Planned only (`NurPlanen`) | Nothing is written; the report says what *would* happen. |
 
 `NfoSchreiben` writes minimal NFO files (film: `movie.nfo`; series:
@@ -218,9 +219,10 @@ stage reads. Backups of the state are kept as
 
 The run report counts *titles*, *planned entries*, *set* (created links),
 *unchanged*, *shadow*, *left alone* (source missing, entry kept) and *failed*.
-A run never deletes an entry: what is no longer planned simply is not written any
-more, and the target folder it lived in becomes a leftover that stage 8 or the
-**Cleanup** tab can move aside.
+A run never deletes a working entry: what is no longer planned simply is not
+written any more, and the target folder it lived in becomes a leftover that stage
+8 or the **Cleanup** tab can move aside. The exception is an entry whose link
+target is gone - it is invisible to Jellyfin and is rebuilt or removed.
 
 ---
 

@@ -188,6 +188,14 @@ public sealed class MergeLauf
 
                     Anwenden.Schreiben(plan, cfg.NurPlanen, bericht, _log, zustand, tot, ersatz, ffmpeg);
 
+                    // An entry whose file is gone is invisible to Jellyfin -
+                    // the run must not leave it lying around unnoticed.
+                    if (!cfg.NurPlanen)
+                    {
+                        Schatten.ToteVerweiseErsetzen(
+                            kat.Zielpfad, katSerie, alleQuellen, tot, zustand, ffmpeg, bericht, _log);
+                    }
+
                     if (!cfg.NurPlanen && cfg.NfoSchreiben)
                     {
                         SchreibNfo(plan, gruppen, katSerie, cfg.NfoJahrKorrigieren, bericht);
