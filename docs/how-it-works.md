@@ -171,6 +171,7 @@ Details that matter in practice:
 | Source missing, entry present | The entry **stays**, counted as *shadow* - but only as long as its link still resolves. |
 | Source missing, nothing there yet | A small placeholder is written (2 s, black image), so the title stays visible and Jellyfin still reports it as missing. |
 | Link whose target is gone | A source that is there is trusted: the file was really removed, not a mount that is down. The link is rebuilt from another source, else replaced by a placeholder; a stale `.strm` is deleted. Jellyfin cannot open a file behind a dead link and drops the episode, so such an entry is what makes a season look missing although its name is in the tree. Dead roots (unreachable sources) are never touched. |
+| Substitute or old link of another kind | A substitute from another source is only used when it is the same kind as the name: never a `.strm` behind a `.mkv` name (or the reverse) - Jellyfin goes by the name and would play the text of the `.strm` as a video. An existing link of that kind is rebuilt like a dead link. Two video containers (`.mkv` name, `.mp4` file) are fine. |
 | Planned only (`NurPlanen`) | Nothing is written; the report says what *would* happen. |
 
 `NfoSchreiben` writes minimal NFO files (film: `movie.nfo`; series:

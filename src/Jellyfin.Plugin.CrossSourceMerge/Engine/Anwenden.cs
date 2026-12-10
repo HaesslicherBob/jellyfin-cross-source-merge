@@ -134,13 +134,18 @@ public static class Anwenden
                 // Source missing. A link whose target is gone is not left
                 // alone: Jellyfin sees a file, cannot open it and drops the
                 // episode. Rebuild it from another source, else as placeholder.
-                if (istVerweis && Schatten.ToterVerweis(eintrag.Ziel))
+                // The same goes for a link to a file of another kind - an
+                // "... - 3 NAS.mkv" that points at a .strm (an earlier
+                // substitute): the file is there, but Jellyfin opens text as
+                // a video and the episode does not play.
+                var falscheEndung = istVerweis && Schatten.FalscheEndung(eintrag.Ziel, linkZiel!);
+                if (istVerweis && (falscheEndung || Schatten.ToterVerweis(eintrag.Ziel)))
                 {
-                    Zaehle(bericht, "verweis-tot");
+                    Zaehle(bericht, falscheEndung ? "verweis-falsche-endung" : "verweis-tot");
                     var neu = eintrag.IstSerie && ersatz is not null
                         ? ersatz.Fuer(eintrag.WerkKennung, eintrag.Staffel, eintrag.Folge)
                         : null;
-                    if (neu is not null && DateiVorhanden(neu))
+                    if (neu is not null && PasstZu(eintrag.Ziel, neu) && DateiVorhanden(neu))
                     {
                         Ersetzen(eintrag.Ziel, zielInfo, true);
                         File.CreateSymbolicLink(eintrag.Ziel, neu);
@@ -162,6 +167,14 @@ public static class Anwenden
 
                         continue;
                     }
+
+                    if (falscheEndung)
+                    {
+                        // A ".strm" name over a video file: no placeholder
+                        // fits that name, and the link cannot play.
+                        Ersetzen(eintrag.Ziel, zielInfo, true);
+                        continue;
+                    }
                 }
 
                 // An empty container from an earlier run is no placeholder -
@@ -180,7 +193,7 @@ public static class Anwenden
                 var alt = eintrag.IstSerie && ersatz is not null
                     ? ersatz.Fuer(eintrag.WerkKennung, eintrag.Staffel, eintrag.Folge)
                     : null;
-                if (alt is not null && DateiVorhanden(alt))
+                if (alt is not null && PasstZu(eintrag.Ziel, alt) && DateiVorhanden(alt))
                 {
                     var ordner = Path.GetDirectoryName(eintrag.Ziel);
                     if (!string.IsNullOrEmpty(ordner))
@@ -217,6 +230,14 @@ public static class Anwenden
                 mitQuelle, vorhanden);
         }
     }
+
+    /// <summary>
+    /// May a substitute stand under this name? Not a .strm behind a video
+    /// name (or the reverse): the name keeps the extension of the original
+    /// source, and Jellyfin would play the text of the .strm as a video. The
+    /// substitute source has its own entry in the tree anyway.
+    /// </summary>
+    private static bool PasstZu(string ziel, string ersatz) => !Schatten.FalscheEndung(ziel, ersatz);
 
     private static void Zaehle(Laufbericht bericht, string grund)
     {
