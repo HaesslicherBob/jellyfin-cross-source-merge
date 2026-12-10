@@ -9,6 +9,14 @@
     "imageUrl": "",
     "versions": [
       {
+        "version": "0.0.17",
+        "changelog": "A link whose target is gone is rebuilt from another source or replaced by a placeholder. A cleaned-up source (a rebuilt filter folder, a title that left a share) left entries behind that Jellyfin cannot open - it drops those episodes, so whole seasons looked missing although their names were in the tree. Sources that are unreachable are still left alone, so a NAS that is down is never mistaken for a cleaned-up folder.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/HaesslicherBob/jellyfin-cross-source-merge/releases/download/v0.0.17/cross-source-merge-0.0.17.zip",
+        "checksum": "ecdd112f31fae9752401f725f9b3c925",
+        "timestamp": "2026-12-10T18:55:00Z"
+      },
+      {
         "version": "0.0.16",
         "changelog": "New settings page: a header with the run status, an overview of what needs attention, titles as a list with an editor (automatic TMDB search, Apply & next), cards for sources and targets and one save bar for everything. Faster merge runs for large libraries: a link that is already right no longer checks the source (two fewer file system calls per entry, both onto the source share), manual mappings are looked up directly instead of one by one per folder, every movie folder is read once, the name rules build their patterns once, and the TMDB search for titles without an id sends 8 requests at a time.",
         "targetAbi": "12.4.0.0",
