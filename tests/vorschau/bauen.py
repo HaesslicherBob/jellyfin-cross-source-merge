@@ -6,7 +6,7 @@ missing in a plain browser; this puts an imitation of that UI around the page,
 plus the mock that answers the API. Result: tests/vorschau/vorschau.html
 
 Run:   python3 tests/vorschau/bauen.py
-Open:  tests/vorschau/vorschau.html?fall=ok|warnung|laeuft|nie&tab=zuordnungen&thema=hell
+Open:  tests/vorschau/vorschau.html?fall=ok|warnung|laeuft|nie|leer&tab=zuordnungen&thema=hell
 """
 from pathlib import Path
 
@@ -37,8 +37,8 @@ document.addEventListener('DOMContentLoaded', function () {
 <body>
 <div class="jf-kopf">
     <button class="jf-zurueck" title="Back">&larr;</button>
-    <h1>Cross-Source Merge</h1>
-    <span class="jf-hinweis">Preview without a server &middot; fall=ok|warnung|laeuft|nie &middot; thema=hell</span>
+    <h1>Dashboard &rsaquo; Plugins</h1>
+    <span class="jf-hinweis">Preview without a server &middot; fall=ok|warnung|laeuft|nie|leer &middot; thema=hell</span>
 </div>
 <div class="page"><div class="content-primary">
 '''

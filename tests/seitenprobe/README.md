@@ -12,10 +12,14 @@ node seitenprobe.js
 
 Geprueft wird unter anderem:
 
-* the category switches per row (several at once, standard clears),
-* that saving without a target path does **not** silently disappear,
+* the category switches in the title editor (several at once, *Default* clears),
+* "this is really a series" searches as series and files into the series tree,
+* the server's hint reaches the editor and a notice when *Apply* fails,
+* that the save bar names a missing target folder and refuses to save,
+* that undoing an edit hides the save bar again, and unknown fields survive a save,
 * that the confirmation appears even on `204 No Content`,
-* that **Refresh** bypasses the cache with `erneuern=true`.
+* that **Rescan** bypasses the cache with `erneuern=true`,
+* that a priority used twice is reported while typing.
 
 Die Attrappe antwortet absichtlich so wie Jellyfin: `updatePluginConfiguration`
 liefert keinen Inhalt.
