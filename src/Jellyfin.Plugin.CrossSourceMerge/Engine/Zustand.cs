@@ -483,6 +483,64 @@ public sealed class Zustand
             spuren);
     }
 
+    /// <summary>
+    /// Title key per source folder, from the recorded NAS profiles: the folder
+    /// of the file and, for series, the folder above it (the season folder's
+    /// parent). A folder claimed by two titles maps to null.
+    /// </summary>
+    public Dictionary<string, string?> WerkeNachOrdner(string art, bool istSerie)
+    {
+        var werke = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var praefix = art + "|";
+        foreach (var (schluessel, wert) in Manifest)
+        {
+            if (!schluessel.StartsWith(praefix, StringComparison.Ordinal) || string.IsNullOrWhiteSpace(wert.Quelle))
+            {
+                continue;
+            }
+
+            var werk = schluessel[praefix.Length..];
+            var ordner = Path.GetDirectoryName(wert.Quelle);
+            Eintragen(werke, ordner, werk);
+            if (istSerie)
+            {
+                Eintragen(werke, Path.GetDirectoryName(ordner), werk);
+            }
+        }
+
+        return werke;
+
+        static void Eintragen(Dictionary<string, string?> werke, string? ordner, string werk)
+        {
+            if (string.IsNullOrEmpty(ordner))
+            {
+                return;
+            }
+
+            if (werke.TryGetValue(ordner, out var da) && da != werk)
+            {
+                werke[ordner] = null;
+            }
+            else
+            {
+                werke[ordner] = werk;
+            }
+        }
+    }
+
+    /// <summary>Title key for a file in a source folder, or null.</summary>
+    public static string? WerkZuPfad(IReadOnlyDictionary<string, string?> werke, string datei, bool istSerie)
+    {
+        var ordner = Path.GetDirectoryName(datei);
+        if (ordner is not null && werke.TryGetValue(ordner, out var werk) && werk is not null)
+        {
+            return werk;
+        }
+
+        var oben = istSerie ? Path.GetDirectoryName(ordner) : null;
+        return oben is not null && werke.TryGetValue(oben, out werk) ? werk : null;
+    }
+
     /// <summary>Normalized key for the manifest.</summary>
     public static string Schluessel(string art, string schluessel)
         => art + "|" + schluessel.ToLowerInvariant();

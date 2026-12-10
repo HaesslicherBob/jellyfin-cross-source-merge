@@ -35,28 +35,38 @@ public static class Anwenden
         var mitQuelle = 0;
         var vorhanden = 0;
 
+        // Title per source folder, built once and only when a source is down.
+        Dictionary<string, string?>? werke = null;
+
         foreach (var eintrag in plan)
         {
-            // Shadow entry: source gone. A link whose target no longer
-            // exists is not left alone - Jellyfin cannot open it and drops
-            // the episode. Video entries get a placeholder, a stale .strm
-            // (nothing behind it any more) simply goes.
+            // Shadow entry: a link into a source that cannot be reached
+            // right now (NAS off, mount gone). Jellyfin cannot open a link
+            // whose target is gone and drops the episode on its next scan, so
+            // the link is swapped for a placeholder at the same path - the
+            // entry stays the same item in Jellyfin. When the source is back,
+            // the run puts the link in again (target is no link -> replaced).
+            // The dead mount itself is not touched: Schatten.Pfade only read
+            // the link, and nothing here resolves it.
             if (eintrag.Quelle is null)
             {
-                if (!nurPlanen && Schatten.ToterVerweis(eintrag.Ziel))
+                if (!nurPlanen && PlatzhalterEndungen.Contains(Path.GetExtension(eintrag.Ziel)))
                 {
-                    Zaehle(bericht, "verweis-tot");
-                    var endung = Path.GetExtension(eintrag.Ziel);
-                    Ersetzen(eintrag.Ziel, new FileInfo(eintrag.Ziel), true);
-                    if (PlatzhalterEndungen.Contains(endung))
+                    var linkZiel = Schatten.LinkZiel(eintrag.Ziel);
+                    if (linkZiel is not null)
                     {
-                        if (Schatten.AttrappeAnlegen(eintrag.Ziel, eintrag.WerkKennung, eintrag.IstSerie, zustand, ffmpeg, log))
+                        Zaehle(bericht, "quelle-weg");
+                        werke ??= zustand.WerkeNachOrdner(eintrag.IstSerie ? "series" : "movie", eintrag.IstSerie);
+                        var werk = Zustand.WerkZuPfad(werke, linkZiel, eintrag.IstSerie) ?? eintrag.WerkKennung;
+                        if (Schatten.AttrappeErsetzen(eintrag.Ziel, werk, eintrag.IstSerie, zustand, ffmpeg, log))
                         {
                             bericht.Attrappen++;
                         }
                         else
                         {
-                            bericht.FehlerMelden($"Dead link could not be replaced: {eintrag.Ziel}");
+                            bericht.FehlerMelden(ffmpeg is null
+                                ? $"Placeholder failed, ffmpeg missing ({Betriebssystem.Programm("ffmpeg")} not found): {eintrag.Ziel}"
+                                : $"Source unreachable, placeholder failed, link kept: {eintrag.Ziel}");
                         }
                     }
                 }

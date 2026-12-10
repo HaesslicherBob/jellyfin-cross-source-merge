@@ -168,7 +168,7 @@ Details that matter in practice:
 | --- | --- |
 | Entry missing, source present | Symlink is created (`.strm` fallback if links are not supported). |
 | Entry present, same source | Nothing - size and target are compared, the entry is counted as *unchanged*. |
-| Source missing, entry present | The entry **stays**, counted as *shadow* - but only as long as its link still resolves. |
+| Source unreachable (NAS off, mount gone, or its root folder empty), entry present | The link is swapped for a placeholder at the same path, counted as *shadow*. Jellyfin drops an entry behind a dead link on its next scan; the placeholder keeps the item (same path, the title's recorded resolution and codecs). Only the link is read, the dead mount is not touched. Without ffmpeg the link stays and the run reports it. When the source is back, the next run puts the link in again. Non-video links (subtitles) stay as they are. |
 | Source missing, nothing there yet | A small placeholder is written (2 s, black image), so the title stays visible and Jellyfin still reports it as missing. |
 | Link whose target is gone | A source that is there is trusted: the file was really removed, not a mount that is down. The link is rebuilt from another source, else replaced by a placeholder; a stale `.strm` is deleted. Jellyfin cannot open a file behind a dead link and drops the episode, so such an entry is what makes a season look missing although its name is in the tree. Dead roots (unreachable sources) are never touched. |
 | Planned only (`NurPlanen`) | Nothing is written; the report says what *would* happen. |

@@ -36,12 +36,15 @@ public static class Schatten
         return tot;
     }
 
-    /// <summary>Reachability check with a time limit.</summary>
+    /// <summary>Reachability check with a time limit. An empty folder counts as unreachable.</summary>
     public static bool Erreichbar(string pfad)
     {
         try
         {
-            var aufgabe = Task.Run(() => Directory.Exists(pfad));
+            // An empty folder is a mount point without its mount (NAS off,
+            // share not mounted): treating it as reachable would read every
+            // title in it as removed.
+            var aufgabe = Task.Run(() => Directory.Exists(pfad) && Directory.EnumerateFileSystemEntries(pfad).Any());
             return aufgabe.Wait(TimeSpan.FromSeconds(ProbeSekunden)) && aufgabe.Result;
         }
         catch (AggregateException)
@@ -346,6 +349,58 @@ public static class Schatten
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// Swaps a link into an unreachable source for a placeholder at the same
+    /// path (via <see cref="AttrappeAnlegen"/>). Only the link itself is
+    /// removed - the dead mount is not touched. If no placeholder can be
+    /// written, the link is put back as it was.
+    /// </summary>
+    public static bool AttrappeErsetzen(
+        string ziel,
+        string werkSchluessel,
+        bool istSerie,
+        Zustand zustand,
+        string? ffmpeg,
+        ILogger log)
+    {
+        string? alt;
+        try
+        {
+            alt = new FileInfo(ziel).LinkTarget;
+            if (alt is null)
+            {
+                return false;
+            }
+
+            File.Delete(ziel);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+
+        if (AttrappeAnlegen(ziel, werkSchluessel, istSerie, zustand, ffmpeg, log))
+        {
+            return true;
+        }
+
+        try
+        {
+            if (File.Exists(ziel))
+            {
+                File.Delete(ziel);
+            }
+
+            File.CreateSymbolicLink(ziel, alt);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            log.LogWarning("Link {Ziel} could not be restored: {Fehler}", ziel, ex.Message);
+        }
+
+        return false;
     }
 
     /// <summary>
