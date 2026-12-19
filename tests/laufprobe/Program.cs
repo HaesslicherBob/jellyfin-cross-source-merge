@@ -693,6 +693,57 @@ Pruefe("IstSample", "true", Textregeln.IstSample("/x/Film/sample/Film.mkv").ToSt
 // Mapping status: an id makes a title mapped, even when the library knows no
 // title for it. Source-only titles carry their id in the folder name and must
 // leave "without mapping" - otherwise every such title stays there for good.
+// A substitute from another source must be of the same kind: an
+// "... - 3 NAS.mkv" that points at a .strm plays the text as a video, the
+// episode is broken although the file behind it exists. An existing link of
+// that kind is taken out again.
+{
+    var basis = Path.Combine(Path.GetTempPath(), "csm-endung-" + Guid.NewGuid().ToString("N")[..6]);
+    var stream = Path.Combine(basis, "stream", "Serie");
+    var nas = Path.Combine(basis, "nas", "Serie");
+    var endungZiel = Path.Combine(basis, "endungZiel", "Serie", "Season 01");
+    Directory.CreateDirectory(stream);
+    Directory.CreateDirectory(nas);
+    Directory.CreateDirectory(endungZiel);
+    var strm4 = Path.Combine(stream, "S01E04.strm");
+    var strm5 = Path.Combine(stream, "S01E05.strm");
+    File.WriteAllText(strm4, "http://example.invalid/4");
+    File.WriteAllText(strm5, "http://example.invalid/5");
+
+    var endungGruppe = new Gruppe { Schluessel = "tmdb:1", Anzeigename = "Serie" };
+    var beitrag = new Quellenbeitrag { Wurzel = stream, Ordner = stream };
+    beitrag.Folgen[(1, 4)] = new List<string> { strm4 };
+    beitrag.Folgen[(1, 5)] = new List<string> { strm5 };
+    endungGruppe.Beitraege["Stream"] = beitrag;
+    var endungQuellen = new List<Quelle>
+    {
+        new() { Name = "Stream", Kennung = "Stream", Art = Quellenart.Stream, Rang = 2, Pfad = Path.Combine(basis, "stream") }
+    };
+    var ersatz = new Ersatzindex(new Dictionary<string, Gruppe> { ["tmdb:1"] = endungGruppe }, endungQuellen);
+
+    // E04: new entry, NAS file missing. E05: an old link that already points at the .strm.
+    var e4 = Path.Combine(endungZiel, "Serie - S01E04 - 3 NAS.mkv");
+    var e5 = Path.Combine(endungZiel, "Serie - S01E05 - 3 NAS.mkv");
+    File.CreateSymbolicLink(e5, strm5);
+    var plan = new List<PlanEintrag>
+    {
+        new() { Ziel = e4, Quelle = Path.Combine(nas, "S01E04.mkv"), WerkKennung = "tmdb:1", IstSerie = true, Staffel = 1, Folge = 4 },
+        new() { Ziel = e5, Quelle = Path.Combine(nas, "S01E05.mkv"), WerkKennung = "tmdb:1", IstSerie = true, Staffel = 1, Folge = 5 }
+    };
+    var bericht = new Laufbericht();
+    var zustandEndung = Zustand.Laden(Path.Combine(basis, "zustand.json"));
+    Anwenden.Schreiben(plan, false, bericht, NullLogger.Instance, zustandEndung, new HashSet<string>(), ersatz, null);
+
+    string Art(string pfad) => new FileInfo(pfad).LinkTarget ?? (File.Exists(pfad) ? "file" : "none");
+    Pruefe(".mkv name gets no .strm substitute", "False", Art(e4).EndsWith(".strm", StringComparison.Ordinal).ToString());
+    Pruefe("old .mkv link onto a .strm is taken out", "False", Art(e5).EndsWith(".strm", StringComparison.Ordinal).ToString());
+    Pruefe("wrong kind counted", "1",
+        (bericht.Gruende.TryGetValue("verweis-falsche-endung", out var nEndung) ? nEndung : 0).ToString());
+    Pruefe("same kind check", "True", Schatten.FalscheEndung("/a/x.mkv", "/b/y.strm").ToString());
+    Pruefe("two video containers are fine", "False", Schatten.FalscheEndung("/a/x.mkv", "/b/y.mp4").ToString());
+    Directory.Delete(basis, true);
+}
+
 Pruefe("status with an id", "zugeordnet", Zuordnungsstatus.StatusFuer("tmdb:68315"));
 Pruefe("status without an id", "ohne-kennung", Zuordnungsstatus.StatusFuer(""));
 Pruefe("source-only title warns about the missing title", "True",

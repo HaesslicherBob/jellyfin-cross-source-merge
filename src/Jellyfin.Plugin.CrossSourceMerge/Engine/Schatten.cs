@@ -172,6 +172,20 @@ public static class Schatten
     }
 
 
+    /// <summary>
+    /// Does the link point at a file of another kind than its name says -
+    /// a ".mkv" whose target is a ".strm", or the other way round? Only the
+    /// link is read. Jellyfin goes by the name: it opens the text of a .strm
+    /// as a video, and the episode does not play although the file behind it
+    /// exists. Two video containers (.mkv name, .mp4 file) are no problem,
+    /// Jellyfin probes the content.
+    /// </summary>
+    public static bool FalscheEndung(string pfad, string linkZiel)
+        => IstStrm(pfad) != IstStrm(linkZiel);
+
+    private static bool IstStrm(string pfad)
+        => string.Equals(Path.GetExtension(pfad), ".strm", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Containers a placeholder can be written as.</summary>
     private static readonly HashSet<string> PlatzhalterEndungen = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -231,7 +245,8 @@ public static class Schatten
 
                 foreach (var f in dateien)
                 {
-                    if (ToterVerweis(f))
+                    var linkZiel = LinkZiel(f);
+                    if (linkZiel is not null && (FalscheEndung(f, linkZiel) || ToterVerweis(f)))
                     {
                         treffer.Add(f);
                     }
